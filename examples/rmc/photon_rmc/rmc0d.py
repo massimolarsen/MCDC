@@ -116,13 +116,46 @@ def E_in_max(E):
     return E / (1.0 - 2.0 * E / ELECTRON_MASS)
 
 
-# 16-point Gauss-Legendre on [-1, 1]
+# 16-point Gauss-Legendre on [-1, 1]; 64 points for the shape-function integrals
 GL_X, GL_W = np.polynomial.legendre.leggauss(16)
+GL64_X, GL64_W = np.polynomial.legendre.leggauss(64)
 
 
 @njit(cache=True)
-def in_scatter(E, edges, c, A0, E0, A1, grid, xs_inc):
-    """K' Phi~ at E from the continuum (Gauss-Legendre per bin segment) and both lines."""
+def edge_of(E_line):
+    """Compton edge (backscatter energy) of a line."""
+    return E_line / (1.0 + 2.0 * E_line / ELECTRON_MASS)
+
+
+@njit(cache=True)
+def line_shape(E, E_line, grid, xs_inc, xs_removal):
+    """Once-scattered continuum of a unit line: Sigma_inc(E_l) p(E | E_l) / Sigma'_t(E)."""
+    return xs_at(E_line, grid, xs_inc) * kn_density(E, E_line) / xs_at(E, grid, xs_removal)
+
+
+@njit(cache=True)
+def _shape_in_scatter(E, E_line, a, b, grid, xs_inc, xs_removal):
+    """int_a^b Sigma_inc(E') p(E | E') s_line(E') dE' (64-point Gauss-Legendre)."""
+    if b <= a:
+        return 0.0
+    half = 0.5 * (b - a)
+    mid = 0.5 * (a + b)
+    s = 0.0
+    for q in range(GL64_X.shape[0]):
+        Ei = mid + half * GL64_X[q]
+        s += GL64_W[q] * xs_at(Ei, grid, xs_inc) * kn_density(E, Ei) * line_shape(
+            Ei, E_line, grid, xs_inc, xs_removal)
+    return half * s
+
+
+@njit(cache=True)
+def in_scatter(E, edges, c, A0, E0, A1, grid, xs_inc, xs_removal, shape):
+    """
+    K' Phi~ at E: from the continuum bins (Gauss-Legendre per bin segment) and, without
+    shape functions, both lines; with them (shape = 1), from the shape functions A0 s0,
+    A1 s1 (the line-to-continuum terms cancel exactly against Sigma'_t A s and are left
+    out of both sides).
+    """
     total = 0.0
     hi_support = E_in_max(E)
     for g in range(c.shape[0]):
@@ -139,23 +172,54 @@ def in_scatter(E, edges, c, A0, E0, A1, grid, xs_inc):
             Ei = mid + half * GL_X[q]
             s += GL_W[q] * xs_at(Ei, grid, xs_inc) * kn_density(E, Ei)
         total += c[g] * half * s
-    total += A0 * xs_at(E0, grid, xs_inc) * kn_density(E, E0)
-    total += A1 * xs_at(ELECTRON_MASS, grid, xs_inc) * kn_density(E, ELECTRON_MASS)
+    if shape == 0:
+        total += A0 * xs_at(E0, grid, xs_inc) * kn_density(E, E0)
+        total += A1 * xs_at(ELECTRON_MASS, grid, xs_inc) * kn_density(E, ELECTRON_MASS)
+    else:
+        total += A0 * _shape_in_scatter(E, E0, max(E, edge_of(E0)), min(E0, hi_support),
+                                        grid, xs_inc, xs_removal)
+        total += A1 * _shape_in_scatter(E, ELECTRON_MASS, max(E, edge_of(ELECTRON_MASS)),
+                                        min(ELECTRON_MASS, hi_support), grid, xs_inc,
+                                        xs_removal)
     return total
 
 
 @njit(cache=True)
-def residual(E, edges, c, A0, E0, A1, grid, xs_inc, xs_removal):
+def residual(E, edges, c, A0, E0, A1, grid, xs_inc, xs_removal, shape):
     """Continuum residual r(E) = K' Phi~ - Sigma'_t Phi~ (E in (E_min, E0), E != m)."""
     g = np.searchsorted(edges, E, side="right") - 1
     phi = c[g] if 0 <= g < c.shape[0] else 0.0
-    return in_scatter(E, edges, c, A0, E0, A1, grid, xs_inc) - xs_at(E, grid, xs_removal) * phi
+    return (in_scatter(E, edges, c, A0, E0, A1, grid, xs_inc, xs_removal, shape)
+            - xs_at(E, grid, xs_removal) * phi)
 
 
-def line_residual(edges, c, A0, E0, A1, grid, xs_pp, xs_removal):
+def shape_bin_averages(edges, E_line, grid, xs_inc, xs_removal):
+    """Bin averages of the unit line shape, split at the Compton edge and the line."""
+    out = np.zeros(len(edges) - 1)
+    x, w = np.polynomial.legendre.leggauss(64)
+    lo, hi = edge_of(E_line), E_line
+    for g in range(len(out)):
+        a, b = max(edges[g], lo), min(edges[g + 1], hi)
+        if b > a:
+            Ei = 0.5 * (a + b) + 0.5 * (b - a) * x
+            out[g] = 0.5 * (b - a) * sum(wi * line_shape(e, E_line, grid, xs_inc, xs_removal)
+                                         for e, wi in zip(Ei, w)) / (edges[g + 1] - edges[g])
+    return out
+
+
+def line_residual(edges, c, A0, E0, A1, grid, xs_pp, xs_removal, xs_inc=None, shape=0):
     """Weight of the 511 keV delta: 2 int Sigma_pp Phi~ - Sigma'_t(m) A1."""
     rate = 2.0 * A0 * pair_xs_at(E0, grid, xs_pp)
     x, w = np.polynomial.legendre.leggauss(32)
+    if shape:
+        # Pair production from A0 s0 above threshold (s1 lies below it)
+        a, b = max(edge_of(E0), 2.0 * ELECTRON_MASS), E0
+        if b > a:
+            x64, w64 = np.polynomial.legendre.leggauss(64)
+            Ei = 0.5 * (a + b) + 0.5 * (b - a) * x64
+            rate += 2.0 * A0 * 0.5 * (b - a) * sum(
+                wi * pair_xs_at(e, grid, xs_pp) * line_shape(e, E0, grid, xs_inc, xs_removal)
+                for e, wi in zip(Ei, w64))
     for g in range(len(c)):
         a, b = max(edges[g], 2.0 * ELECTRON_MASS), edges[g + 1]
         if b > a and c[g] != 0.0:
@@ -172,7 +236,7 @@ def line_residual(edges, c, A0, E0, A1, grid, xs_pp, xs_removal):
 
 @njit(cache=True)
 def sample_continuum(N, fine, mass, edges, c, A0, E0, A1, grid, xs_inc, xs_removal, seed,
-                     out):
+                     out, shape):
     """
     N photons from the proposal p (piecewise constant on the fine grid, proportional to
     `mass`), weights r(E) / (N p(E)); out rows (E, w). Returns sum |w| and sum w.
@@ -187,7 +251,7 @@ def sample_continuum(N, fine, mass, edges, c, A0, E0, A1, grid, xs_inc, xs_remov
         E = lo + np.random.random() * (hi - lo)
         p = mass[k] / total / (hi - lo)
         out[i, 0] = E
-        out[i, 1] = residual(E, edges, c, A0, E0, A1, grid, xs_inc, xs_removal) / (N * p)
+        out[i, 1] = residual(E, edges, c, A0, E0, A1, grid, xs_inc, xs_removal, shape) / (N * p)
 
 
 @njit(cache=True)
@@ -312,6 +376,8 @@ def main():
     parser.add_argument("--smc-histories", type=float, default=2.0e5)
     parser.add_argument("--smc-replicas", type=int, default=4)
     parser.add_argument("--name", default="results/rmc0d")
+    parser.add_argument("--shapes", type=int, default=0,
+                        help="1: add the once-scattered line shapes A0 s0 + A1 s1 to the trial")
     args, _ = parser.parse_known_args()
     E0, N = args.energy, int(args.histories)
     os.makedirs(os.path.dirname(args.name) or ".", exist_ok=True)
@@ -334,13 +400,18 @@ def main():
     c = np.zeros(args.bins)
     A1 = 0.0
     mass = np.ones(len(fine) - 1)
-    sample_continuum(10, fine, mass, edges, c, A0, E0, A1, grid, xs_inc, xs_removal, 1, particles)
+    shape = args.shapes
+    s0_avg = shape * shape_bin_averages(edges, E0, grid, xs_inc, xs_removal)
+    s1_avg = shape * shape_bin_averages(edges, ELECTRON_MASS, grid, xs_inc, xs_removal)
+    sample_continuum(10, fine, mass, edges, c, A0, E0, A1, grid, xs_inc, xs_removal, 1, particles,
+                     shape)
     model.transport(particles, 10, 1)
 
     def residual_masses(c, A1):
         mids = np.sqrt(fine[:-1] * fine[1:])
-        r = np.array([residual(E, edges, c, A0, E0, A1, grid, xs_inc, xs_removal) for E in mids])
-        r1 = line_residual(edges, c, A0, E0, A1, grid, xs_pp, xs_removal)
+        r = np.array([residual(E, edges, c, A0, E0, A1, grid, xs_inc, xs_removal, shape)
+                      for E in mids])
+        r1 = line_residual(edges, c, A0, E0, A1, grid, xs_pp, xs_removal, xs_inc, shape)
         return np.abs(r) * np.diff(fine), r1
 
     def correction(c, A1, seed):
@@ -355,7 +426,7 @@ def main():
         N_line = min(max(N_line, 1 if r1 != 0.0 else 0), N - 1)
         N_cont = N - N_line
         sample_continuum(N_cont, fine, mass, edges, c, A0, E0, A1, grid, xs_inc, xs_removal,
-                         seed, particles)
+                         seed, particles, shape)
         particles[N_cont:N, 0] = ELECTRON_MASS
         particles[N_cont:N, 1] = r1 / max(N_line, 1)
         t_sample = time.perf_counter() - t
@@ -370,7 +441,7 @@ def main():
     for n in range(args.iterations):
         eps, eps1, eps0, rmass, ts, tt = correction(c, A1, 100 + n)
         t_total += ts + tt
-        c = c + eps
+        c = c + eps - eps1 * s1_avg
         A1 = A1 + eps1
         norm = np.sum(np.abs(eps) * np.diff(edges)) + abs(eps1)
         size = np.sum(np.abs(c) * np.diff(edges)) + abs(A1)
@@ -383,13 +454,17 @@ def main():
     for k in range(args.passes):
         eps, eps1, eps0, rmass, ts, tt = correction(c, A1, 10000 + k)
         t_total += ts + tt
-        passes.append(eps)
+        passes.append(eps - eps1 * s1_avg)
         passes1.append(eps1)
     passes = np.array(passes)
     rmc = c + passes.mean(axis=0)
     rmc_sd = passes.std(axis=0, ddof=1) / math.sqrt(len(passes))
     rmc_A1 = A1 + np.mean(passes1)
     rmc_A1_sd = np.std(passes1, ddof=1) / math.sqrt(len(passes1))
+    # Bin averages of the full trial (the shape functions included), per pass
+    passes = passes + (np.array(passes1)[:, None] * s1_avg)
+    rmc = c + A0 * s0_avg + A1 * s1_avg + passes.mean(axis=0)
+    rmc_sd = passes.std(axis=0, ddof=1) / math.sqrt(len(passes))
     print(f"RMC total time {t_total:.1f}s; A1 = {rmc_A1:.5e} +- {rmc_A1_sd:.1e}", flush=True)
 
     # SMC: analog source photons, same compiled program
