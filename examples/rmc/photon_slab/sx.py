@@ -2,9 +2,9 @@
 Streaming-exact (SX) trial for a homogeneous photon slab [0, T] with an isotropic
 incident flux on z = 0 (writeups/photon/photon_slab_sx.tex).
 
-Unknown: the emission density Q~(z, E, mu) = sum_l a[g, k, l] P_l(mu) on spatial cells k,
-energy bins g (flat; a better energy basis drops in through q_value/psi_c) and Legendre
-order L. Trial: psi~ = psi_0 + T^-1 Q~ with T = mu d/dz + Sigma'(E), vacuum incoming,
+Unknown: the emission density Q~(z, E, mu) = sum_{a,l} c[g, a, k, l] P_a(x_g(E)) P_l(mu)
+on spatial cells k, energy bins g with Legendre order a < A in the bin coordinate
+x_g = (2E - E_g - E_g+1) / (E_g+1 - E_g) (A = 1: flat bins), and Legendre order L in mu. Trial: psi~ = psi_0 + T^-1 Q~ with T = mu d/dz + Sigma'(E), vacuum incoming,
 evaluated exactly (closed form per cell). Residual: r = K' psi~ - Q~ (no streaming or
 face term), evaluated pointwise by quadrature over (E', theta) and, for coherent
 scattering, the accepted-cosine quantiles.
@@ -41,6 +41,29 @@ def q_value(z, mu, coef_g, zed, L, P):
     for l in range(L + 1):
         s += coef_g[k, l] * P[l]
     return s
+
+
+@njit(cache=True)
+def coef_at(E, coef, eg, out):
+    """out[k, l] = sum_a coef[g, a, k, l] P_a(x_g(E)); False if E is outside the bins."""
+    G = eg.shape[0] - 1
+    g = np.searchsorted(eg, E, side="right") - 1
+    if g < 0 or g >= G:
+        return False
+    x = (2.0 * E - eg[g] - eg[g + 1]) / (eg[g + 1] - eg[g])
+    out[:, :] = 0.0
+    p_prev, p = 1.0, x
+    for a in range(coef.shape[1]):
+        if a == 0:
+            Pa = 1.0
+        elif a == 1:
+            Pa = x
+        else:
+            p_next = ((2 * a - 1) * x * p - (a - 1) * p_prev) / a
+            p_prev, p = p, p_next
+            Pa = p
+        out[:, :] += coef[g, a] * Pa
+    return True
 
 
 @njit(cache=True)
@@ -132,6 +155,7 @@ def k_psi(z, E, mu, coef, zed, eg, L, E0, tabs):
     """K' psi~ at (z, E, mu) for E in the continuum window (E < E0)."""
     grid, inc, pe, pp, coh, E_tab, Pf, mu_q, u_w = tabs
     P = np.empty(MAX_L + 1)
+    cbuf = np.empty((coef.shape[2], coef.shape[3]))
     sigma0 = sigma_prime(E0, grid, inc, pe, pp, coh, E_tab, Pf)
     total = 0.0
     # Compton from the uncollided line
@@ -139,7 +163,7 @@ def k_psi(z, E, mu, coef, zed, eg, L, E0, tabs):
     if E >= E0 / (1.0 + 2.0 * kappa0):
         mu0 = kn_mu0(E, E0)
         total += xs_at(E0, grid, inc) * kn_density(E, E0) * theta_avg_psi(
-            z, mu, mu0, 1.0, coef[0], zed, L, P, True, sigma0)
+            z, mu, mu0, 1.0, cbuf, zed, L, P, True, sigma0)
     # Compton from the collided continuum, E' in [E, E'_max(E)]
     if E >= 0.5 * ELECTRON_MASS:
         hi_support = np.inf
@@ -155,19 +179,20 @@ def k_psi(z, E, mu, coef, zed, eg, L, E0, tabs):
         mid = 0.5 * (a + b)
         for q in range(GL_E_X.shape[0]):
             Ei = mid + half * GL_E_X[q]
+            if not coef_at(Ei, coef, eg, cbuf):
+                continue
             sig = sigma_prime(Ei, grid, inc, pe, pp, coh, E_tab, Pf)
             mu0 = kn_mu0(E, Ei)
             total += GL_E_W[q] * half * xs_at(Ei, grid, inc) * kn_density(E, Ei) * theta_avg_psi(
-                z, mu, mu0, sig, coef[g], zed, L, P, False, sigma0)
+                z, mu, mu0, sig, cbuf, zed, L, P, False, sigma0)
     # Coherent (accepted part) within the collided continuum at the same energy
-    g = np.searchsorted(eg, E, side="right") - 1
-    if 0 <= g < G:
+    if coef_at(E, coef, eg, cbuf):
         sig = sigma_prime(E, grid, inc, pe, pp, coh, E_tab, Pf)
         s_acc, nodes = coherent_accepted(E, grid, coh, E_tab, Pf, mu_q)
         if s_acc > 0.0:
             acc = 0.0
             for i in range(nodes.shape[0]):
-                acc += u_w[i] * theta_avg_psi(z, mu, nodes[i], sig, coef[g], zed, L, P,
+                acc += u_w[i] * theta_avg_psi(z, mu, nodes[i], sig, cbuf, zed, L, P,
                                               False, sigma0)
             total += s_acc * acc
     return total
@@ -194,10 +219,9 @@ def line_e0_weight(z, mu, E0, tabs):
 @njit(cache=True)
 def residual(z, E, mu, coef, zed, eg, L, E0, tabs):
     """Continuum residual r = K' psi~ - Q~ at (z, E, mu), E in [E_min, E0)."""
-    G = eg.shape[0] - 1
-    g = np.searchsorted(eg, E, side="right") - 1
     P = np.empty(MAX_L + 1)
-    q = q_value(z, mu, coef[g], zed, L, P) if 0 <= g < G else 0.0
+    cbuf = np.empty((coef.shape[2], coef.shape[3]))
+    q = q_value(z, mu, cbuf, zed, L, P) if coef_at(E, coef, eg, cbuf) else 0.0
     return k_psi(z, E, mu, coef, zed, eg, L, E0, tabs) - q
 
 
@@ -214,31 +238,58 @@ def line_many(points, E0, tabs, out):
 
 
 @njit(cache=True, parallel=True)
-def psi_c_bins(coef, zed, eg, L, zf, ef, mf, tabs, n_z, n_e, n_m, out):
+def psi_c_bins(coef, zed, eg, L, zf, ef, mf, tabs, xz, wz, xe, we, xm, wm, out):
     """
-    Bin integrals of T^-1 Q~ over the fine tally grid (zf, ef, mf): Gauss-Legendre with
-    n_z, n_e, n_m points per fine bin. out[kz, e, j].
+    Bin integrals of T^-1 Q~ over the fine tally grid (zf, ef, mf): Gauss-Legendre nodes
+    (xz, wz), (xe, we), (xm, wm) on [-1, 1] per fine bin. out[kz, e, j].
     """
     grid, inc, pe, pp, coh, E_tab, Pf, mu_q, u_w = tabs
-    xz, wz = np.polynomial.legendre.leggauss(n_z)
-    xe, we = np.polynomial.legendre.leggauss(n_e)
-    xm, wm = np.polynomial.legendre.leggauss(n_m)
-    G = eg.shape[0] - 1
     for e in prange(ef.shape[0] - 1):
         P = np.empty(MAX_L + 1)
-        for ie in range(n_e):
+        cbuf = np.empty((coef.shape[2], coef.shape[3]))
+        for ie in range(xe.shape[0]):
             E = 0.5 * (ef[e] + ef[e + 1]) + 0.5 * (ef[e + 1] - ef[e]) * xe[ie]
-            g = np.searchsorted(eg, E, side="right") - 1
-            if g < 0 or g >= G:
+            if not coef_at(E, coef, eg, cbuf):
                 continue
             sig = sigma_prime(E, grid, inc, pe, pp, coh, E_tab, Pf)
             for kz in range(zf.shape[0] - 1):
-                for iz in range(n_z):
+                for iz in range(xz.shape[0]):
                     z = 0.5 * (zf[kz] + zf[kz + 1]) + 0.5 * (zf[kz + 1] - zf[kz]) * xz[iz]
                     for j in range(mf.shape[0] - 1):
-                        for im in range(n_m):
+                        for im in range(xm.shape[0]):
                             mu = 0.5 * (mf[j] + mf[j + 1]) + 0.5 * (mf[j + 1] - mf[j]) * xm[im]
-                            v = psi_c(z, mu, sig, coef[g], zed, L, P)
+                            v = psi_c(z, mu, sig, cbuf, zed, L, P)
                             out[kz, e, j] += (0.125 * we[ie] * wz[iz] * wm[im] * v
                                               * (ef[e + 1] - ef[e]) * (zf[kz + 1] - zf[kz])
                                               * (mf[j + 1] - mf[j]))
+
+
+@njit(cache=True, parallel=True)
+def residual_moments(coef, zed, eg, L, E0, tabs, xz, wz, xe, we, xm, wm, out):
+    """
+    out[g, a, k, l] = int_k int_g int_{-1}^{1} r(z, E, mu) P_a(x_g(E)) P_l(mu): the moments
+    of the pointwise residual by tensor Gauss-Legendre (mu split at 0).
+    """
+    G = eg.shape[0] - 1
+    K = zed.shape[0] - 1
+    A = coef.shape[1]
+    for g in prange(G):
+        P = np.empty(MAX_L + 1)
+        Pa = np.empty(A)
+        for ie in range(xe.shape[0]):
+            x = xe[ie]
+            E = 0.5 * (eg[g] + eg[g + 1]) + 0.5 * (eg[g + 1] - eg[g]) * x
+            legendre(x, A - 1, Pa)
+            for k in range(K):
+                for iz in range(xz.shape[0]):
+                    z = 0.5 * (zed[k] + zed[k + 1]) + 0.5 * (zed[k + 1] - zed[k]) * xz[iz]
+                    for half in range(2):
+                        for im in range(xm.shape[0]):
+                            mu = 0.5 * (xm[im] + 1.0) - (1.0 if half == 0 else 0.0)
+                            r = residual(z, E, mu, coef, zed, eg, L, E0, tabs)
+                            w = (0.5 * we[ie] * (eg[g + 1] - eg[g]) * 0.5 * wz[iz]
+                                 * (zed[k + 1] - zed[k]) * 0.5 * wm[im])
+                            legendre(mu, L, P)
+                            for a in range(A):
+                                for l in range(L + 1):
+                                    out[g, a, k, l] += w * r * Pa[a] * P[l]

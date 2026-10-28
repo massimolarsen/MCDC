@@ -6,7 +6,9 @@ Iterative RMC with the SX trial for the photon slab (writeups/photon/photon_slab
 
 Each iteration samples the exact pointwise residual r = K' psi~ - Q~ (plus the coherent E0
 line), transports it with MC/DC unchanged (source bank, signed weights), tallies the
-correction eps~ on the fine (z, E, mu) grid and updates Q~ <- Pi K'(psi~ + eps~). Then
+correction eps~ on the fine (z, E, mu) grid and updates
+Q~ <- Pi K'(psi~ + eps~) = Q~ + Pi r + Pi K' eps~, with Pi r by tensor Gauss-Legendre
+quadrature of the pointwise residual and Pi K' eps~ from the fine-bin tallies. Then
 correction passes at a frozen trial are averaged. Responses: collided flux per fine z cell
 and per fine energy bin, and the transmitted collided current, compared with the SMC
 reference.
@@ -32,7 +34,8 @@ from mcdc.main import prepare
 from model import E_MIN, build, grids
 from physics import Data
 from projection import Projector
-from sx import line_many, psi_c, psi_c_bins, residual_many
+from physics import ELECTRON_MASS
+from sx import coef_at, line_many, psi_c, psi_c_bins, residual_many, residual_moments
 
 GL_M_X, GL_M_W = np.polynomial.legendre.leggauss(32)
 
@@ -134,11 +137,13 @@ def trial_transmitted(coef, zed, eg, L, T, tabs):
     P = np.empty(17)
     mu = 0.5 * (GL_M_X + 1.0)
     wm = 0.5 * GL_M_W
+    cbuf = np.empty((coef.shape[2], coef.shape[3]))
     for g in range(len(eg) - 1):
         for xi, wi in zip(xe, we):
             E = 0.5 * (eg[g] + eg[g + 1]) + 0.5 * (eg[g + 1] - eg[g]) * xi
+            coef_at(E, coef, eg, cbuf)
             sig = sigma_prime(E, *tabs[:7])
-            v = np.array([psi_c(T * (1 - 1e-12), m, sig, coef[g], zed, L, P) for m in mu])
+            v = np.array([psi_c(T * (1 - 1e-12), m, sig, cbuf, zed, L, P) for m in mu])
             out[g] += 0.5 * wi * (eg[g + 1] - eg[g]) * np.sum(wm * mu * v)
     return out
 
@@ -155,21 +160,32 @@ def main():
     parser.add_argument("--passes", type=int, default=12)
     parser.add_argument("--reference", required=True)
     parser.add_argument("--name", default=None)
+    parser.add_argument("--energy-order", type=int, default=0, help="Legendre order in E per bin")
+    parser.add_argument("--align", type=int, default=0, help="1: an edge on the E0 Compton edge")
     args, _ = parser.parse_known_args()
     T, E0, N = args.thickness, args.energy, int(args.histories)
     K, L = args.cells, args.order
     name = args.name or f"results/rmc_T{T:g}_K{K}_L{L}"
     zf, ef, mf = grids(T, E0)
-    eg = ef[:: (len(ef) - 1) // args.G]
+    A = args.energy_order + 1
+    eg = np.geomspace(E_MIN, ef[-1], args.G + 1)
+    if args.align:
+        edge = E0 / (1.0 + 2.0 * E0 / ELECTRON_MASS)
+        k = np.argmin(np.abs(np.log(eg[1:-1] / edge))) + 1
+        eg[k] = edge
     zed = zf[:: (len(zf) - 1) // K]
     tabs = Data().arrays()
-    proj = Projector(zf, ef, mf, zed, eg, L, E0, tabs)
+    proj = Projector(zf, ef, mf, zed, eg, L, E0, tabs, A=A)
+    gl = lambda n: np.polynomial.legendre.leggauss(n)
+    nodes_bins2 = (*gl(2), *gl(2), *gl(2))
+    nodes_bins3 = (*gl(3), *gl(3), *gl(3))
+    nodes_res = (*gl(3), *gl(A + 3), *gl(8))
     rng = np.random.default_rng(20261028)
 
     transport = Transport(T, E0, 2 * N + 16)
     particles = np.empty((2 * N + 16, 4))
     # Warm-up compiles transport and the residual kernels
-    coef = np.zeros((len(eg) - 1, K, L + 1))
+    coef = np.zeros((len(eg) - 1, A, K, L + 1))
     pts = np.array([[0.5 * T, 0.5 * E0, 0.3]])
     tmp = np.empty(1)
     residual_many(pts, coef, zed, eg, L, E0, tabs, tmp)
@@ -212,9 +228,12 @@ def main():
         t_res_total += t_res
         t_tr_total += t_tr
         t = time.perf_counter()
+        Mr = np.zeros_like(coef)
+        residual_moments(coef, zed, eg, L, E0, tabs, *nodes_res, Mr)
+        coef_new = (coef + proj.coefficients(Mr)
+                     + proj.coefficients(proj.moments(eps, uncollided=False)))
         trial = np.zeros_like(eps)
-        psi_c_bins(coef, zed, eg, L, zf, ef, mf, tabs, 2, 2, 2, trial)
-        coef_new = proj.coefficients(proj.moments(trial + eps))
+        psi_c_bins(coef, zed, eg, L, zf, ef, mf, tabs, *nodes_bins2, trial)
         t_update += time.perf_counter() - t
         change = np.abs(eps).sum() / max(np.abs(trial + eps).sum(), 1e-300)
         history.append(dict(iteration=it, residual_mass=rmass, eps_rel=change, t_res=t_res,
@@ -226,7 +245,7 @@ def main():
     # Correction passes at the frozen trial
     t = time.perf_counter()
     trial = np.zeros((len(zf) - 1, len(ef) - 1, len(mf) - 1))
-    psi_c_bins(coef, zed, eg, L, zf, ef, mf, tabs, 3, 3, 3, trial)
+    psi_c_bins(coef, zed, eg, L, zf, ef, mf, tabs, *nodes_bins3, trial)
     trial_tr = trial_transmitted(coef, zed, eg, L, T, tabs)
     t_update += time.perf_counter() - t
     passes, masses = [], []
