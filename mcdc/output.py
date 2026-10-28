@@ -8,6 +8,7 @@ import numpy as np
 
 import mcdc.mcdc_get as mcdc_get
 import mcdc.print_ as print_module
+from mcdc.object_.base import MCDCBase
 
 from mcdc.constant import (
     MESH_UNIFORM,
@@ -93,12 +94,15 @@ def generate_output(mcdc, data, simulationPy, no_tally_output=False):
 
 
 def create_object_dataset(file, group_name, object_):
-    for name in [
-        x
-        for x in dir(object_)
-        if (not x.startswith("__") and not callable(getattr(object_, x)))
-    ]:
-        file[f"{group_name}/{name}"] = getattr(object_, name)
+    """Write configuration fields, including nested configuration objects."""
+    for name in dir(object_):
+        if name.startswith("__"):
+            continue
+        value = getattr(object_, name)
+        if isinstance(value, MCDCBase):
+            create_object_dataset(file, f"{group_name}/{name}", value)
+        elif not callable(value):
+            file[f"{group_name}/{name}"] = value
 
 
 # ======================================================================================
@@ -123,6 +127,7 @@ def create_runtime_dataset(file, mcdc):
     for name in [
         "total",
         "preparation",
+        "data_loading",
         "simulation",
         "output",
         "bank_management",
@@ -132,6 +137,10 @@ def create_runtime_dataset(file, mcdc):
 
 def generate_performance_output(simulation):
     """Append performance metrics to the standard output on the master rank."""
+    import platform
+    from datetime import datetime, timezone
+
+    import mcdc.config as config
 
     if not simulation["mpi_master"]:
         return
@@ -155,6 +164,10 @@ def generate_performance_output(simulation):
         group.create_dataset(
             "effective_variance", data=simulation["effective_variance"]
         )
+        group.create_dataset("hostname", data=platform.node())
+        group.create_dataset("mode", data=config.mode)
+        group.create_dataset("target", data=config.target)
+        group.create_dataset("date", data=datetime.now(timezone.utc).isoformat())
 
 
 def read_census_score(simulation, data, tally, score, batch, census):
@@ -180,7 +193,7 @@ def read_census_score(simulation, data, tally, score, batch, census):
 
 
 def create_tally_dataset(file, mcdc, data):
-    from mcdc.constant import TALLY_TRACKLENGTH, TALLY_COLLISION
+    from mcdc.constant import TALLY_TRACKLENGTH, TALLY_INTERACTION
     from mcdc.object_.tally import decode_score_type
 
     # Loop over all tally types
@@ -208,8 +221,8 @@ def create_tally_dataset(file, mcdc, data):
         mesh_filtered_tally = None
         if tally["sub_type"] == TALLY_TRACKLENGTH:
             mesh_filtered_tally = mcdc["tracklength_tallies"][tally["sub_ID"]]
-        elif tally["sub_type"] == TALLY_COLLISION:
-            mesh_filtered_tally = mcdc["collision_tallies"][tally["sub_ID"]]
+        elif tally["sub_type"] == TALLY_INTERACTION:
+            mesh_filtered_tally = mcdc["interaction_tallies"][tally["sub_ID"]]
 
         if mesh_filtered_tally is not None and mesh_filtered_tally["mesh_filtered"]:
             mesh_base = mcdc["meshes"][mesh_filtered_tally["mesh_filter_ID"]]

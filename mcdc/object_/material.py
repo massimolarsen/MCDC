@@ -4,12 +4,16 @@ from typing import Self
 import numpy as np
 from numpy import float64
 from numpy.typing import ArrayLike, NDArray
+import h5py
+import os
 
+from mcdc.constant import INTERPOLATION_LINEAR
+from mcdc.object_.data import DataBase, DataNone, DataTable
 from mcdc.object_.base import MCDCObject
 from mcdc.object_.element import Element
 from mcdc.object_.transport_model_data import NeutronMultigroupData
 from mcdc.object_.nuclide import Nuclide
-from mcdc.object_.util import ISOTOPIC_ABUNDANCE
+from mcdc.object_.util import ISOTOPIC_ABUNDANCE, element_symbol_from_nuclide_name
 from mcdc.print_ import print_error
 
 # ======================================================================================
@@ -101,6 +105,12 @@ class Material(MCDCObject):
     nuclide_densities: NDArray[float64]
     element_densities: NDArray[float64]
 
+    stopping_power_provided: bool = False
+    stopping_power: DataBase
+
+    radiation_length: float = 0.0
+    radiation_length_provided: bool = False
+
     def __init__(
         self,
         name: str = "",
@@ -180,6 +190,8 @@ class Material(MCDCObject):
         self.element_densities = np.asarray(
             list(self.element_composition.values()), dtype=float64
         )
+
+        self.stopping_power = DataNone()
 
     @classmethod
     def multigroup(
@@ -272,7 +284,29 @@ class Material(MCDCObject):
         self.fissionable = self.neutron_multigroup.fissionable or any(
             nuclide.fissionable for nuclide in self.nuclides
         )
+
         return True
+
+    def add_stopping_power(
+        self,
+        stopping_power_filename: str = "",
+    ):
+
+        self.stopping_power_provided = True
+
+        dir_name = os.getenv("MCDC_LIB")
+        file_name = stopping_power_filename
+        file = h5py.File(f"{dir_name}/{file_name}.h5", "r")
+
+        self.stopping_power = DataTable(
+            file["stopping_power"]["energy"][()],
+            file["stopping_power"]["total_stopping_power"][()],
+            INTERPOLATION_LINEAR,
+        )
+        if file["radiation_length"]["radiation_length"][()]:
+            self.radiation_length = file["radiation_length"]["radiation_length"][()]
+
+        file.close()
 
     def __repr__(self) -> str:
         text = super().__repr__()
@@ -298,8 +332,7 @@ class Material(MCDCObject):
 
 
 # Currently supported temperatures
-TEMPERATURES = [0.1, 233.15, 273.15, 293.6, 600.0, 900.0, 1200.0, 2500.0]
-
+TEMPERATURES = [0.0, 0.1, 233.15, 273.15, 293.6, 600.0, 900.0, 1200.0, 2500.0]
 
 # ======================================================================================
 # Native-composition helpers
@@ -335,35 +368,26 @@ def set_nuclides_from_elements(material, simulation):
 
 def set_elements_from_nuclides(material, simulation):
     """Collapse a nuclide composition and register its elements."""
+    # Accumulate nuclide densities by exact element symbol (e.g., C12 -> C, Cr52 -> Cr)
+    element_densities = {}
+    for nuclide, nuclide_density in material.nuclide_composition.items():
+        element_name = element_symbol_from_nuclide_name(nuclide.name)
+        element_densities[element_name] = (
+            element_densities.get(element_name, 0.0) + nuclide_density
+        )
+
+    # Register each element's canonical object
     material.elements = []
     material.element_composition = {}
-
-    # Gather the unique element names represented by the nuclides
-    element_names = []
-    for nuclide in material.nuclides:
-        element_name = nuclide.name[:2]
-        if element_name[1].isdigit():
-            element_name = element_name[0]
-        if element_name not in element_names:
-            element_names.append(element_name)
-    element_densities = np.zeros(len(element_names), dtype=float64)
-
-    # Accumulate each element's density and register its canonical object
-    for i, element_name in enumerate(element_names):
+    for element_name, density in element_densities.items():
         element = _get_or_create_element(element_name, simulation)
         element._compile_into_simulation(simulation)
         material.elements.append(element)
-
-        density = 0.0
-        for nuclide, nuclide_density in material.nuclide_composition.items():
-            if nuclide.name[: len(element_name)] != element_name:
-                continue
-            density += nuclide_density
-
-        element_densities[i] = density
         material.element_composition[element] = density
 
-    material.element_densities = element_densities
+    material.element_densities = np.asarray(
+        list(element_densities.values()), dtype=float64
+    )
 
 
 def _get_supported_temperature(temperature):
@@ -389,3 +413,16 @@ def update_fissionable_from_nuclides(material):
     material.fissionable = material.neutron_multigroup.fissionable or any(
         nuclide.fissionable for nuclide in material.nuclides
     )
+
+
+def update_radiation_length_from_nuclides(material):
+    """Update mixture radiation length from nuclide mass fractions."""
+    total_mass = 0.0
+    X0_weighted_mass = 0.0
+    for nuclide, density in material.nuclide_composition.items():
+        nuclide_mass = nuclide.mass_number
+        nuclide_X0 = nuclide.radiation_length
+        total_mass += nuclide_mass * density
+        X0_weighted_mass += nuclide_mass * density / nuclide_X0
+
+        material.radiation_length = total_mass / X0_weighted_mass

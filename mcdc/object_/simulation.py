@@ -11,6 +11,9 @@ if TYPE_CHECKING:
     from mcdc.object_.transport_model_data import NeutronMultigroupData
     from mcdc.object_.nuclide import Nuclide
     from mcdc.object_.neutron_reaction import NeutronReactionBase
+    from mcdc.object_.photon_reaction import PhotonReactionBase
+    from mcdc.object_.proton_reaction import ProtonReactionBase
+    from mcdc.object_.secondary_product import SecondaryProduct
     from mcdc.object_.source import Source
     from mcdc.object_.surface import Surface
     from mcdc.object_.tally import Tally
@@ -28,7 +31,13 @@ from numpy.typing import NDArray
 
 ####
 
-from mcdc.constant import PARTICLE_NEUTRON
+from mcdc.constant import (
+    PARTICLE_NEUTRON,
+    PARTICLE_ELECTRON,
+    PARTICLE_PROTON,
+    PARTICLE_PHOTON,
+    PARTICLE_TYPE_BY_NAME,
+)
 from mcdc.object_.base import MCDCBase
 from mcdc.object_.data import DataBase
 from mcdc.object_.distribution import DistributionBase
@@ -37,7 +46,7 @@ from mcdc.object_.mesh import MeshBase
 from mcdc.object_.particle import ParticleBank
 from mcdc.object_.settings import Settings
 from mcdc.object_.technique import Technique
-from mcdc.print_ import print_error
+from mcdc.print_ import print_error, print_msg
 
 from mcdc.object_.universe import Universe, Lattice
 
@@ -94,6 +103,7 @@ class Simulation(MCDCBase):
     label = "simulation"
     non_numba = [
         "_next_compile_ID",
+        "_next_sub_ID",
         "compiled",
         "regions",
         "root_universe",
@@ -103,6 +113,7 @@ class Simulation(MCDCBase):
         "bank_future",
     ]
     _next_compile_ID: int = 1  # Non-Numba
+    _next_sub_ID: dict[tuple[int, int], int]  # Non-Numba
 
     # Basic parameters
     name: str
@@ -113,11 +124,15 @@ class Simulation(MCDCBase):
     distributions: list[DistributionBase]
     neutron_reactions: list[NeutronReactionBase]
     electron_reactions: list[ElectronReactionBase]
+    proton_reactions: list[ProtonReactionBase]
+    photon_reactions: list[PhotonReactionBase]
     nuclides: list[Nuclide]
     elements: list[Element]
     materials: list[Material]
     neutron_multigroup_data: list[NeutronMultigroupData]
     sources: list[Source]
+    source_cdf: NDArray[float64]
+    secondary_products: list[SecondaryProduct]
 
     # Geometry
     surfaces: list[Surface]
@@ -189,6 +204,7 @@ class Simulation(MCDCBase):
     # Runtimes
     runtime_total: float
     runtime_preparation: float
+    runtime_data_loading: float
     runtime_simulation: float
     runtime_output: float
     runtime_bank_management: float
@@ -212,6 +228,7 @@ class Simulation(MCDCBase):
 
         # Also empty sources and tallies
         self.sources = []
+        self.source_cdf = np.zeros(1)
         self.tallies = []
 
         # ==============================================================================
@@ -281,6 +298,7 @@ class Simulation(MCDCBase):
         # Runtimes
         self.runtime_total = 0.0
         self.runtime_preparation = 0.0
+        self.runtime_data_loading = 0.0
         self.runtime_simulation = 0.0
         self.runtime_output = 0.0
         self.runtime_bank_management = 0.0
@@ -294,11 +312,17 @@ class Simulation(MCDCBase):
         self.source_seed = 0
 
     def _reset_model(self) -> None:
+        # Registration state
+        self._next_sub_ID = {}
+
         # Physics
         self.data = []
         self.distributions = []
         self.neutron_reactions = []
         self.electron_reactions = []
+        self.proton_reactions = []
+        self.photon_reactions = []
+        self.secondary_products = []
         self.nuclides = []
         self.elements = []
         self.materials = []
@@ -326,10 +350,43 @@ class Simulation(MCDCBase):
             set_elements_from_nuclides,
             set_nuclides_from_elements,
             update_fissionable_from_nuclides,
+            update_radiation_length_from_nuclides,
         )
         from mcdc.config import target
 
         settings = self.settings
+
+        if (
+            settings.neutron_transport.prioritize_low_energy
+            or settings.proton_transport.prioritize_low_energy
+            or settings.photon_transport.prioritize_low_energy
+        ):
+            print_error(
+                "prioritize_low_energy is currently supported only for electron transport."
+            )
+
+        # Enable transport for every particle species present in the sources.
+        for source in self.sources:
+            if source.particle_type == PARTICLE_NEUTRON:
+                settings.neutron_transport.active = True
+            elif source.particle_type == PARTICLE_ELECTRON:
+                settings.electron_transport.active = True
+            elif source.particle_type == PARTICLE_PROTON:
+                settings.proton_transport.active = True
+            elif source.particle_type == PARTICLE_PHOTON:
+                settings.photon_transport.active = True
+
+        # Check that specified weight windows will actually trigger
+        active_ww = lambda pname: getattr(
+            self.technique, f"{pname}_weight_windows"
+        ).active
+        active_particle = lambda pname: getattr(settings, f"{pname}_transport").active
+        for pname in PARTICLE_TYPE_BY_NAME:
+            if active_ww(pname) and not active_particle(pname):
+                print_error(
+                    "Weight windows have been specified for particle type: "
+                    f"{pname}, however {pname} transport is not active."
+                )
 
         # Censuses split histories; GPU closeout aggregates them.
         # Both require batch samples for fixed-source uncertainty estimates.
@@ -369,14 +426,14 @@ class Simulation(MCDCBase):
                 for material in self.materials[1:]
             )
 
-        self.technique.neutron_multigroup.hybrid = not (
+        self.settings.neutron_multigroup.hybrid = not (
             not materials_have_native_composition
             and materials_have_multigroup
             and multigroup_grids_are_identical
         )
 
         # Require physical energy boundaries wherever energy selects local groups.
-        if self.technique.neutron_multigroup.hybrid:
+        if self.settings.neutron_multigroup.hybrid:
             for material in self.materials:
                 model = material.neutron_multigroup
                 if model.G > 0 and not np.any(model.energy_grid):
@@ -416,36 +473,77 @@ class Simulation(MCDCBase):
                         f"0 <= energy < G (G={G})."
                     )
 
-        # Limit transport to the latest requested tally boundary
-        settings.time_boundary = min(
-            [settings.time_boundary] + [tally.time[-1] for tally in self.tallies]
+        # Stop after the latest tally time, respecting the user's earlier limit.
+        latest_tally_time = max(
+            (tally.time[-1] for tally in self.tallies), default=np.inf
         )
+        if latest_tally_time < settings.time_boundary:
+            if np.isfinite(settings.time_boundary):
+                print_msg(
+                    f"Adjusted time_boundary from {settings.time_boundary} s to "
+                    f"{latest_tally_time} s to match the latest tally time."
+                )
+            settings.time_boundary = latest_tally_time
 
         # Complete native-material compositions for the transported particles
         for material in self.materials:
             if (
-                settings.neutron_transport
+                settings.neutron_transport.active
                 and material.element_composition
                 and len(material.nuclides) == 0
             ):
                 set_nuclides_from_elements(material, self)
             if (
-                settings.electron_transport
+                (settings.electron_transport.active or settings.photon_transport.active)
                 and material.nuclide_composition
                 and len(material.elements) == 0
             ):
                 set_elements_from_nuclides(material, self)
 
         # Load the physics data required by the completed material model
-        if settings.neutron_transport:
-            for nuclide in self.nuclides:
+        if (
+            (settings.neutron_transport.active and self.nuclides)
+            or (settings.proton_transport.active and self.nuclides)
+            or (settings.electron_transport.active and self.elements)
+            or (settings.photon_transport.active and self.elements)
+        ):
+            print_msg("")
+
+        time_data_loading_start = MPI.Wtime()
+
+        if settings.neutron_transport.active:
+            N_nuclide = len(self.nuclides)
+            for index, nuclide in enumerate(self.nuclides, start=1):
+                file_name = f"{nuclide.name}-{nuclide.temperature}K.h5"
+                print_msg(f" Loading neutron data [{index}/{N_nuclide}]: {file_name}")
                 nuclide.set_neutron_data(self)
             for material in self.materials:
                 update_fissionable_from_nuclides(material)
 
-        if settings.electron_transport:
-            for element in self.elements:
+        if settings.proton_transport.active:
+            N_nuclide = len(self.nuclides)
+            for index, nuclide in enumerate(self.nuclides, start=1):
+                file_name = f"{nuclide.name}.h5"
+                print_msg(f" Loading proton data [{index}/{N_nuclide}]: {file_name}")
+                nuclide.set_proton_data(self)
+            for material in self.materials:
+                update_radiation_length_from_nuclides(material)
+
+        if settings.photon_transport.active:
+            N_element = len(self.elements)
+            for index, element in enumerate(self.elements, start=1):
+                file_name = f"{element.name}.h5"
+                print_msg(f" Loading photon data [{index}/{N_element}]: {file_name}")
+                element.set_photon_data(self)
+
+        if settings.electron_transport.active:
+            N_element = len(self.elements)
+            for index, element in enumerate(self.elements, start=1):
+                file_name = f"{element.name}.h5"
+                print_msg(f" Loading electron data [{index}/{N_element}]: {file_name}")
                 element.set_electron_data(self)
+
+        self.runtime_data_loading = MPI.Wtime() - time_data_loading_start
 
         # Resolve tally filters and shapes that require the complete model
         for tally in self.tallies:
@@ -457,8 +555,13 @@ class Simulation(MCDCBase):
 
         # Normalize source-selection probabilities across the complete source set
         source_probability = sum(source.probability for source in self.sources)
-        for source in self.sources:
+        self.source_cdf = np.zeros(len(self.sources) + 1)
+        for i, source in enumerate(self.sources):
             source.probability /= source_probability
+            self.source_cdf[i + 1] = self.source_cdf[i] + source.probability
+        if self.sources:
+            # Ensure that roundoff cannot leave a gap at the upper CDF boundary.
+            self.source_cdf[-1] = 1.0
 
         # Derive particle-bank capacities from settings and the MPI decomposition
         N_work = math.ceil(settings.N_particle / self.mpi_size)

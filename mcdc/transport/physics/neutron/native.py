@@ -12,6 +12,8 @@ import mcdc.transport.rng as rng
 import mcdc.transport.util as util
 
 from mcdc.constant import (
+    COINCIDENCE_TOLERANCE_TIME,
+    EVENT_TIME_CENSUS,
     ANGLE_DISTRIBUTED,
     ANGLE_ENERGY_CORRELATED,
     ANGLE_ISOTROPIC,
@@ -39,6 +41,7 @@ from mcdc.transport.distribution import (
 )
 from mcdc.transport.physics.util import (
     evaluate_neutron_xs_energy_grid,
+    relativistic_energy_from_speed,
     scatter_direction,
 )
 from mcdc.transport.util import find_bin, linear_interpolation
@@ -58,10 +61,7 @@ def particle_speed(particle_container):
 
 @njit
 def particle_energy_from_speed(speed):
-    beta = speed / LIGHT_SPEED
-    gamma = 1.0 / math.sqrt(1.0 - beta * beta)
-    mass = NEUTRON_MASS
-    return mass * (gamma - 1.0)
+    return relativistic_energy_from_speed(speed, NEUTRON_MASS)
 
 
 # ======================================================================================
@@ -242,10 +242,10 @@ def _neutron_fission_production_xs(particle_container, simulation, data):
 
 
 @njit
-def collision(particle_container, collision_data_container, program, data):
+def collision(particle_container, interaction_data_container, program, data):
     simulation = util.access_simulation(program)
     particle = particle_container[0]
-    collision_data = collision_data_container[0]
+    interaction_data = interaction_data_container[0]
     material = simulation["materials"][particle["material_ID"]]
 
     # Particle properties
@@ -266,7 +266,7 @@ def collision(particle_container, collision_data_container, program, data):
         capture_fraction = SigmaC / SigmaT
 
         # Deposit energy captured
-        collision_data["energy_deposition"] += E * particle["w"] * capture_fraction
+        interaction_data["energy_deposition"] += E * particle["w"] * capture_fraction
 
         # Q-value: xs-weighted average over all nuclides and capture reactions
         for i in range(material["N_nuclide"]):
@@ -280,7 +280,7 @@ def collision(particle_container, collision_data_container, program, data):
                 reaction = simulation["neutron_reactions"][reaction_ID]
                 xs = reaction_micro_xs(E, reaction, nuclide, data)
                 Sigma_rx = nuclide_density * xs
-                collision_data["energy_deposition"] += (
+                interaction_data["energy_deposition"] += (
                     reaction["q_value"] * 1e6 * particle["w"] * Sigma_rx / SigmaT
                 )
 
@@ -340,7 +340,7 @@ def collision(particle_container, collision_data_container, program, data):
                 sample_elastic_scattering(
                     reaction,
                     particle_container,
-                    collision_data_container,
+                    interaction_data_container,
                     nuclide,
                     simulation,
                     data,
@@ -367,7 +367,7 @@ def collision(particle_container, collision_data_container, program, data):
                     capture(
                         reaction,
                         particle_container,
-                        collision_data_container,
+                        interaction_data_container,
                         nuclide,
                         simulation,
                         data,
@@ -392,7 +392,7 @@ def collision(particle_container, collision_data_container, program, data):
                 sample_inelastic_scattering(
                     reaction,
                     particle_container,
-                    collision_data_container,
+                    interaction_data_container,
                     nuclide,
                     program,
                     data,
@@ -416,7 +416,7 @@ def collision(particle_container, collision_data_container, program, data):
                 sample_fission(
                     reaction,
                     particle_container,
-                    collision_data_container,
+                    interaction_data_container,
                     nuclide,
                     program,
                     data,
@@ -431,10 +431,10 @@ def collision(particle_container, collision_data_container, program, data):
 
 @njit
 def capture(
-    reaction, particle_container, collision_data_container, nuclide, simulation, data
+    reaction, particle_container, interaction_data_container, nuclide, simulation, data
 ):
     particle = particle_container[0]
-    collision_data = collision_data_container[0]
+    interaction_data = interaction_data_container[0]
 
     # Terminate the particle
     particle["alive"] = False
@@ -442,7 +442,7 @@ def capture(
     # Energy deposition
     E = particle["E"]
     q_value = reaction["q_value"] * 1e6
-    collision_data["energy_deposition"] += (E + q_value) * particle["w"]
+    interaction_data["energy_deposition"] += (E + q_value) * particle["w"]
 
 
 # ======================================================================================
@@ -452,10 +452,10 @@ def capture(
 
 @njit
 def sample_elastic_scattering(
-    reaction, particle_container, collision_data_container, nuclide, simulation, data
+    reaction, particle_container, interaction_data_container, nuclide, simulation, data
 ):
     particle = particle_container[0]
-    collision_data = collision_data_container[0]
+    interaction_data = interaction_data_container[0]
     sub_ID = reaction["sub_ID"]
     elastic_scattering = simulation["neutron_elastic_scattering_reactions"][sub_ID]
 
@@ -466,7 +466,7 @@ def sample_elastic_scattering(
     uz = particle["uz"]
 
     # Energy deposition
-    collision_data["energy_deposition"] += E * particle["w"]
+    interaction_data["energy_deposition"] += E * particle["w"]
     # Note: Q-value is zero in elastic scattering
 
     # Sample nucleus thermal velocity
@@ -541,7 +541,7 @@ def sample_elastic_scattering(
     particle["uz"] = vz / speed
 
     # Subtract outgoing energy from energy deposition
-    collision_data["energy_deposition"] -= particle["E"] * particle["w"]
+    interaction_data["energy_deposition"] -= particle["E"] * particle["w"]
 
 
 @njit
@@ -598,11 +598,11 @@ def sample_nucleus_velocity(A, temperature, particle_container):
 
 @njit
 def sample_inelastic_scattering(
-    reaction, particle_container, collision_data_container, nuclide, program, data
+    reaction, particle_container, interaction_data_container, nuclide, program, data
 ):
     simulation = util.access_simulation(program)
     particle = particle_container[0]
-    collision_data = collision_data_container[0]
+    interaction_data = interaction_data_container[0]
     sub_ID = reaction["sub_ID"]
     inelastic_scattering = simulation["neutron_inelastic_scattering_reactions"][sub_ID]
 
@@ -617,7 +617,7 @@ def sample_inelastic_scattering(
 
     # Energy deposition
     q_value = reaction["q_value"] * 1e6
-    collision_data["energy_deposition"] += (E + q_value) * particle["w"]
+    interaction_data["energy_deposition"] += (E + q_value) * particle["w"]
 
     # Number of secondaries and spectra
     N = inelastic_scattering["multiplicity"]
@@ -721,14 +721,16 @@ def sample_inelastic_scattering(
         particle_new["E"] = E_new
 
         # Subtract outgoing energy from energy deposition
-        collision_data["energy_deposition"] -= particle_new["E"] * particle_new["w"]
+        interaction_data["energy_deposition"] -= particle_new["E"] * particle_new["w"]
 
         # ==============================================================================
         # Bank the new particle
         # ==============================================================================
 
-        # Keep it if it is the last particle
-        if n == N - 1:
+        # Census takes precedence over retaining the last product.
+        if particle["event"] & EVENT_TIME_CENSUS:
+            particle_bank_module.bank_census_particle(particle_container_new, program)
+        elif n == N - 1:
             particle["alive"] = True
             particle["ux"] = particle_new["ux"]
             particle["uy"] = particle_new["uy"]
@@ -745,11 +747,11 @@ def sample_inelastic_scattering(
 
 @njit
 def sample_fission(
-    reaction, particle_container, collision_data_container, nuclide, program, data
+    reaction, particle_container, interaction_data_container, nuclide, program, data
 ):
     simulation = util.access_simulation(program)
     particle = particle_container[0]
-    collision_data = collision_data_container[0]
+    interaction_data = interaction_data_container[0]
 
     sub_ID = reaction["sub_ID"]
     fission = simulation["neutron_fission_reactions"][sub_ID]
@@ -768,7 +770,7 @@ def sample_fission(
     # Energy deposition
     #   TODO: Use energy-dependent Q-value
     q_value = reaction["q_value"] * 1e6
-    collision_data["energy_deposition"] += (E + q_value) * particle["w"]
+    interaction_data["energy_deposition"] += (E + q_value) * particle["w"]
 
     # Adjust production and product weights if weighted emission
     weight_production = 1.0
@@ -896,7 +898,7 @@ def sample_fission(
                 particle_new["t"] -= math.log(xi) / decay_rate
 
         # Subtract outgoing energy from energy deposition
-        collision_data["energy_deposition"] -= particle_new["E"] * particle_new["w"]
+        interaction_data["energy_deposition"] -= particle_new["E"] * particle_new["w"]
 
         # ==============================================================================
         # Bank the new particle
@@ -908,28 +910,22 @@ def sample_fission(
             continue
         # Below is only relevant for fixed-source problem
 
-        # Skip if it's beyond time boundary
-        if particle_new["t"] > settings["time_boundary"]:
-            continue
+        # Prompt-neutron banking
+        if prompt:
+            # To census bank
+            if particle["event"] & EVENT_TIME_CENSUS:
+                particle_bank_module.bank_census_particle(
+                    particle_container_new, program
+                )
 
-        # Check if it hits current or next census times
-        hit_current_census = False
-        hit_future_census = False
-        idx_census = simulation["idx_census"]
-        if settings["N_census"] > 1:
-            if particle_new["t"] > mcdc_get.settings.census_time(
-                idx_census, settings, data
-            ):
-                hit_current_census = True
-                if particle_new["t"] > mcdc_get.settings.census_time(
-                    idx_census + 1, settings, data
-                ):
-                    hit_future_census = True
+            # To active bank
+            elif n < N - 1:
+                particle_bank_module.bank_active_particle(
+                    particle_container_new, program
+                )
 
-        # Not hitting census --> add to active bank
-        if not hit_current_census:
-            # Keep it if it is the last particle
-            if n == N - 1:
+            # Replace current particle
+            else:
                 particle["alive"] = True
                 particle["ux"] = particle_new["ux"]
                 particle["uy"] = particle_new["uy"]
@@ -937,20 +933,61 @@ def sample_fission(
                 particle["t"] = particle_new["t"]
                 particle["E"] = particle_new["E"]
                 particle["w"] = particle_new["w"]
-            else:
-                particle_bank_module.bank_active_particle(
+
+        # Delayed-neutron banking
+        else:
+            # Skip if beyond time boundary
+            if (
+                particle_new["t"]
+                > settings["time_boundary"] - COINCIDENCE_TOLERANCE_TIME
+            ):
+                continue
+
+            # Check if go to census or future bank
+            hit_current_census = False
+            hit_future_census = False
+            idx_census = simulation["idx_census"]
+            if settings["N_census"] > 1:
+                if particle_new["t"] > (
+                    mcdc_get.settings.census_time(idx_census, settings, data)
+                    - COINCIDENCE_TOLERANCE_TIME
+                ):
+                    hit_current_census = True
+                    if particle_new["t"] > (
+                        mcdc_get.settings.census_time(idx_census + 1, settings, data)
+                        - COINCIDENCE_TOLERANCE_TIME
+                    ):
+                        hit_future_census = True
+
+            # Not hitting census --> add to active bank
+            if not hit_current_census:
+                # Keep it if it is the last particle
+                if n == N - 1:
+                    particle["alive"] = True
+                    particle["ux"] = particle_new["ux"]
+                    particle["uy"] = particle_new["uy"]
+                    particle["uz"] = particle_new["uz"]
+                    particle["t"] = particle_new["t"]
+                    particle["E"] = particle_new["E"]
+                    particle["w"] = particle_new["w"]
+                else:
+                    particle_bank_module.bank_active_particle(
+                        particle_container_new, program
+                    )
+
+            # Hit future census --> add to future bank
+            elif hit_future_census:
+                # Particle will participate in the future
+                particle_bank_module.bank_future_particle(
                     particle_container_new, program
                 )
 
-        # Hit future census --> add to future bank
-        elif hit_future_census:
-            # Particle will participate in the future
-            particle_bank_module.bank_future_particle(particle_container_new, program)
-
-        # Hit current census --> add to census bank
-        else:
-            # Particle will participate after the current census is completed
-            particle_bank_module.bank_census_particle(particle_container_new, program)
+            # Hit current census --> add to census bank
+            else:
+                # Particle will participate after the current census is completed
+                particle_bank_module.bank_census_particle(
+                    particle_container_new, program
+                )
 
 
 @njit

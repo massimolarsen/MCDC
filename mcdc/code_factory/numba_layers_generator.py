@@ -477,13 +477,6 @@ def set_structure(
         hint_inner_dtype = None
         fixed_size_array = False
 
-        # Inline runtime fields use their class label as their field name
-        if embedded_mcdc_base and field != hint.label:
-            print_error(
-                f"Embedded MCDCBase field '{label}.{field}' must match the "
-                f"class label '{hint.label}'."
-            )
-
         # Process annotation
         if hint_origin is Annotated:
             hint_decoded = decode_annotated_ndarray(hint)
@@ -758,6 +751,7 @@ def set_object(
     # Check structure-record compatibility
     missing = set([x[0] for x in structure]) - set(record.keys())
     if len(missing) > 0:
+        print(f"record keys = {record.keys()}")
         print_error(f"Missing structure keys in record for {class_.label}: {missing}")
 
     # Register the record
@@ -1053,9 +1047,9 @@ def validate_accessor_targets(targets):
     for object_name, attributes in targets.items():
         for attribute in attributes:
             rank = len(attribute.shape)
-            if not 1 <= rank <= 4:
+            if not 1 <= rank <= 4 and rank != 8:
                 raise ValueError(
-                    f"Generated accessors support one through four dimensions, "
+                    f"Generated accessors support one through four or eight dimensions, "
                     f"but {object_name}.{attribute.name} has rank {rank}."
                 )
 
@@ -1155,6 +1149,20 @@ def generate_mcdc_access(targets):
                 text_setter += _accessor_4d_element(
                     object_name, attribute_name, shape[1], shape[2], shape[3], True
                 )
+            elif len(shape) == 8:
+                text_getter += _accessor_8d_element(
+                    object_name,
+                    attribute_name,
+                    *shape[1:],
+                )
+
+                text_setter += _accessor_8d_element(
+                    object_name,
+                    attribute_name,
+                    *shape[1:],
+                    True,
+                )
+
             text_getter += _accessor_chunk(object_name, attribute_name)
             text_setter += _accessor_chunk(object_name, attribute_name, True)
 
@@ -1354,6 +1362,39 @@ def _accessor_4d_element(
     return text
 
 
+def _accessor_8d_element(
+    object_name,
+    attribute_name,
+    stride_2,
+    stride_3,
+    stride_4,
+    stride_5,
+    stride_6,
+    stride_7,
+    stride_8,
+    setter=False,
+):
+    text = f"@njit\n"
+    if setter:
+        text += f"def {attribute_name}(index_1, index_2, index_3, index_4, index_5, index_6, index_7, index_8, {object_name}, data, value):\n"
+    else:
+        text += f"def {attribute_name}(index_1, index_2, index_3, index_4, index_5, index_6, index_7, index_8, {object_name}, data):\n"
+    text += f'    offset = {object_name}["{attribute_name}_offset"]\n'
+    text += f'    stride_2 = {object_name}["{stride_2}"]\n'
+    text += f'    stride_3 = {object_name}["{stride_3}"]\n'
+    text += f'    stride_4 = {object_name}["{stride_4}"]\n'
+    text += f'    stride_5 = {object_name}["{stride_5}"]\n'
+    text += f'    stride_6 = {object_name}["{stride_6}"]\n'
+    text += f'    stride_7 = {object_name}["{stride_7}"]\n'
+    text += f'    stride_8 = {object_name}["{stride_8}"]\n'
+    text += f"    index = offset + ((((((index_1 * stride_2 + index_2 ) * stride_3 + index_3) * stride_4 + index_4) * stride_5 + index_5) * stride_6 + index_6) * stride_7 + index_7) * stride_8 + index_8\n"
+    if setter:
+        text += f"    data[index] = value\n\n\n"
+    else:
+        text += f"    return data[index]\n\n\n"
+    return text
+
+
 # ======================================================================================
 # Misc.
 # ======================================================================================
@@ -1443,7 +1484,7 @@ def singular_to_plural(word: str) -> str:
     return "_".join(parts)
 
 
-def decode_structure_item(item, prefix=""):
+def decode_structure_item(item, prefix="", embedded_label=None):
     """
     A structure item is a list describing a member field in the structure.
     The list contains [field name, field type, size].
@@ -1464,7 +1505,7 @@ def decode_structure_item(item, prefix=""):
         if len(item) == 3:
             return f"{prefix}    ('{item[0]}', {plural_to_singular(item[0])}, {item[2]}),\n"
         else:
-            return f"{prefix}    ('{item[0]}', {item[0]}),\n"
+            return f"{prefix}    ('{item[0]}', {embedded_label or item[0]}),\n"
 
 
 def build_structures():
@@ -1615,12 +1656,26 @@ def generate_numba_types(structures, structure_order):
     text += "\n###\n\n"
     text += "from mcdc.code_factory.numba_layers_generator import into_dtype\n\n"
 
+    # Embedded fields may reuse one configuration type under different names.
+    embedded_labels = {}
+    for class_ in mcdc_classes:
+        fields = {}
+        for parent in reversed(class_.__mro__):
+            fields.update(getattr(parent, "__annotations__", {}))
+        embedded_labels[class_.label] = {
+            field: hint.label
+            for field, hint in fields.items()
+            if is_embedded_mcdc_base(hint)
+        }
+
     for label in structure_order:
         if label in ["gpu_meta"] + bank_names + ["simulation"]:
             continue
         text += f"{label} = into_dtype([\n"
         for item in structures[label]:
-            text += decode_structure_item(item)
+            text += decode_structure_item(
+                item, embedded_label=embedded_labels.get(label, {}).get(item[0])
+            )
         text += "])\n\n"
 
     text += "gpu_meta = into_dtype([\n"

@@ -56,8 +56,8 @@ cell = into_dtype([
     ('fill_rotated', bool_),
     ('translation', float64, (3,)),
     ('rotation', float64, (3,)),
-    ('N_collision_tally', int64),
-    ('collision_tally_IDs_offset', int64),
+    ('N_interaction_tally', int64),
+    ('interaction_tally_IDs_offset', int64),
     ('N_tracklength_tally', int64),
     ('tracklength_tally_IDs_offset', int64),
     ('ID', int64),
@@ -93,10 +93,14 @@ material = into_dtype([
     ('nuclide_densities_length', int64),
     ('element_densities_offset', int64),
     ('element_densities_length', int64),
+    ('stopping_power_provided', bool_),
+    ('stopping_power_ID', int64),
+    ('radiation_length', float64),
+    ('radiation_length_provided', bool_),
     ('ID', int64),
 ])
 
-collision_tally = into_dtype([
+interaction_tally = into_dtype([
     ('cell_filtered', bool_),
     ('cell_filter_ID', int64),
     ('mesh_filtered', bool_),
@@ -160,6 +164,25 @@ table_data = into_dtype([
     ('N_aux', int64),
     ('aux_offset', int64),
     ('aux_length', int64),
+    ('ID', int64),
+    ('base_ID', int64),
+])
+
+ace_law4_distribution = into_dtype([
+    ('energy_offset', int64),
+    ('energy_length', int64),
+    ('offset_offset', int64),
+    ('offset_length', int64),
+    ('value_offset', int64),
+    ('value_length', int64),
+    ('pdf_offset', int64),
+    ('pdf_length', int64),
+    ('cdf_offset', int64),
+    ('cdf_length', int64),
+    ('n_discrete_offset', int64),
+    ('n_discrete_length', int64),
+    ('interpolation_offset', int64),
+    ('interpolation_length', int64),
     ('ID', int64),
     ('base_ID', int64),
 ])
@@ -278,6 +301,8 @@ electron_reaction = into_dtype([
     ('xs_length', int64),
     ('xs_offset_', int64),
     ('reference_frame', int64),
+    ('N_secondary_product', int64),
+    ('secondary_product_IDs_offset', int64),
     ('ID', int64),
     ('sub_type', int64),
     ('sub_ID', int64),
@@ -313,6 +338,28 @@ electron_ionization_reaction = into_dtype([
     ('base_ID', int64),
 ])
 
+secondary_product = into_dtype([
+    ('particle_type', int64),
+    ('atomic_number', int64),
+    ('mass_number', int64),
+    ('excitation_state', int64),
+    ('production_yield_ID', int64),
+    ('delayed', bool_),
+    ('decay_constant', float64),
+    ('reference_frame', int64),
+    ('angle_type', int64),
+    ('mu_ID', int64),
+    ('N_spectrum_probability_bin', int64),
+    ('N_spectrum', int64),
+    ('spectrum_probability_grid_offset', int64),
+    ('spectrum_probability_grid_length', int64),
+    ('spectrum_probability_offset', int64),
+    ('spectrum_probability_length', int64),
+    ('N_energy_spectrum', int64),
+    ('energy_spectrum_IDs_offset', int64),
+    ('ID', int64),
+])
+
 element = into_dtype([
     ('name', 'U32'),
     ('atomic_weight_ratio', float64),
@@ -339,7 +386,67 @@ element = into_dtype([
     ('electron_bremsstrahlung_reaction_IDs_offset', int64),
     ('electron_ionization_subshell_binding_energy_offset', int64),
     ('electron_ionization_subshell_binding_energy_length', int64),
+    ('photon_xs_energy_grid_offset', int64),
+    ('photon_xs_energy_grid_length', int64),
+    ('photon_total_xs_offset', int64),
+    ('photon_total_xs_length', int64),
+    ('photon_coherent_xs_offset', int64),
+    ('photon_coherent_xs_length', int64),
+    ('photon_incoherent_xs_offset', int64),
+    ('photon_incoherent_xs_length', int64),
+    ('photon_photoelectric_xs_offset', int64),
+    ('photon_photoelectric_xs_length', int64),
+    ('photon_pair_production_xs_offset', int64),
+    ('photon_pair_production_xs_length', int64),
+    ('N_photon_coherent_scattering_reaction', int64),
+    ('photon_coherent_scattering_reaction_IDs_offset', int64),
+    ('N_photon_incoherent_scattering_reaction', int64),
+    ('photon_incoherent_scattering_reaction_IDs_offset', int64),
+    ('N_photon_photoelectric_reaction', int64),
+    ('photon_photoelectric_reaction_IDs_offset', int64),
+    ('N_photon_pair_production_reaction', int64),
+    ('photon_pair_production_reaction_IDs_offset', int64),
+    ('photon_photoelectric_subshell_binding_energy_offset', int64),
+    ('photon_photoelectric_subshell_binding_energy_length', int64),
+    ('photon_relaxation_transition_energy_offset', int64),
+    ('photon_relaxation_transition_energy_length', int64),
+    ('photon_relaxation_transition_probability_offset', int64),
+    ('photon_relaxation_transition_probability_length', int64),
+    ('photon_relaxation_transition_radiative_offset', int64),
+    ('photon_relaxation_transition_radiative_length', int64),
+    ('photon_relaxation_transition_origin_offset', int64),
+    ('photon_relaxation_transition_origin_length', int64),
+    ('photon_relaxation_subshell_start_offset', int64),
+    ('photon_relaxation_subshell_start_length', int64),
+    ('photon_relaxation_subshell_count_offset', int64),
+    ('photon_relaxation_subshell_count_length', int64),
+    ('photon_relaxation_subshell_designator_offset', int64),
+    ('photon_relaxation_subshell_designator_length', int64),
     ('ID', int64),
+])
+
+photon_coherent_scattering_reaction = into_dtype([
+    ('form_factor_ID', int64),
+    ('ID', int64),
+    ('base_ID', int64),
+])
+
+photon_incoherent_scattering_reaction = into_dtype([
+    ('ID', int64),
+    ('base_ID', int64),
+])
+
+photon_pair_production_reaction = into_dtype([
+    ('ID', int64),
+    ('base_ID', int64),
+])
+
+photon_photoelectric_reaction = into_dtype([
+    ('N_subshell', int64),
+    ('N_subshell_x', int64),
+    ('subshell_x_IDs_offset', int64),
+    ('ID', int64),
+    ('base_ID', int64),
 ])
 
 neutron_multigroup_data = into_dtype([
@@ -388,6 +495,7 @@ nuclide = into_dtype([
     ('atomic_weight_ratio', float64),
     ('fissionable', bool_),
     ('excitation_level', int64),
+    ('radiation_length', float64),
     ('neutron_xs_energy_grid_offset', int64),
     ('neutron_xs_energy_grid_length', int64),
     ('neutron_total_xs_offset', int64),
@@ -400,6 +508,16 @@ nuclide = into_dtype([
     ('neutron_inelastic_xs_length', int64),
     ('neutron_fission_xs_offset', int64),
     ('neutron_fission_xs_length', int64),
+    ('proton_xs_energy_grid_offset', int64),
+    ('proton_xs_energy_grid_length', int64),
+    ('proton_total_xs_offset', int64),
+    ('proton_total_xs_length', int64),
+    ('proton_elastic_xs_offset', int64),
+    ('proton_elastic_xs_length', int64),
+    ('proton_capture_xs_offset', int64),
+    ('proton_capture_xs_length', int64),
+    ('proton_inelastic_xs_offset', int64),
+    ('proton_inelastic_xs_length', int64),
     ('N_neutron_elastic_scattering_reaction', int64),
     ('neutron_elastic_scattering_reaction_IDs_offset', int64),
     ('N_neutron_capture_reaction', int64),
@@ -408,6 +526,12 @@ nuclide = into_dtype([
     ('neutron_inelastic_scattering_reaction_IDs_offset', int64),
     ('N_neutron_fission_reaction', int64),
     ('neutron_fission_reaction_IDs_offset', int64),
+    ('N_proton_elastic_scattering_reaction', int64),
+    ('proton_elastic_scattering_reaction_IDs_offset', int64),
+    ('N_proton_capture_reaction', int64),
+    ('proton_capture_reaction_IDs_offset', int64),
+    ('N_proton_inelastic_scattering_reaction', int64),
+    ('proton_inelastic_scattering_reaction_IDs_offset', int64),
     ('neutron_fission_prompt_multiplicity_ID', int64),
     ('neutron_fission_delayed_multiplicity_ID', int64),
     ('N_neutron_fission_delayed_precursor', int64),
@@ -417,6 +541,7 @@ nuclide = into_dtype([
     ('neutron_fission_delayed_decay_rates_length', int64),
     ('N_neutron_fission_delayed_spectrum', int64),
     ('neutron_fission_delayed_spectrum_IDs_offset', int64),
+    ('stopping_power_ID', int64),
     ('ID', int64),
 ])
 
@@ -463,6 +588,8 @@ neutron_reaction = into_dtype([
     ('xs_offset_', int64),
     ('reference_frame', int64),
     ('q_value', float64),
+    ('N_secondary_product', int64),
+    ('secondary_product_IDs_offset', int64),
     ('ID', int64),
     ('sub_type', int64),
     ('sub_ID', int64),
@@ -505,13 +632,83 @@ neutron_inelastic_scattering_reaction = into_dtype([
     ('base_ID', int64),
 ])
 
-collision_data = into_dtype([
+proton_capture_reaction = into_dtype([
+    ('ID', int64),
+    ('base_ID', int64),
+])
+
+proton_elastic_scattering_reaction = into_dtype([
+    ('mu_table_ID', int64),
+    ('ID', int64),
+    ('base_ID', int64),
+])
+
+proton_inelastic_scattering_reaction = into_dtype([
+    ('multiplicity_data_ID', int64),
+    ('use_all_spectra', bool_),
+    ('angle_type', int64),
+    ('mu_ID', int64),
+    ('N_spectrum_probability_bin', int64),
+    ('N_spectrum', int64),
+    ('spectrum_probability_grid_offset', int64),
+    ('spectrum_probability_grid_length', int64),
+    ('spectrum_probability_offset', int64),
+    ('spectrum_probability_length', int64),
+    ('N_energy_spectrum', int64),
+    ('energy_spectrum_IDs_offset', int64),
+    ('ID', int64),
+    ('base_ID', int64),
+])
+
+interaction_data = into_dtype([
     ('energy_deposition', float64),
+    ('incident_particle', particle_data),
 ])
 
 particle_bank = into_dtype([
     ('size', int64, (1,)),
     ('tag', 'U32'),
+])
+
+photon_reaction = into_dtype([
+    ('MT', int64),
+    ('xs_offset', int64),
+    ('xs_length', int64),
+    ('xs_offset_', int64),
+    ('reference_frame', int64),
+    ('N_secondary_product', int64),
+    ('secondary_product_IDs_offset', int64),
+    ('ID', int64),
+    ('sub_type', int64),
+    ('sub_ID', int64),
+])
+
+proton_reaction = into_dtype([
+    ('MT', int64),
+    ('xs_offset', int64),
+    ('xs_length', int64),
+    ('xs_offset_', int64),
+    ('reference_frame', int64),
+    ('q_value', float64),
+    ('N_secondary_product', int64),
+    ('secondary_product_IDs_offset', int64),
+    ('ID', int64),
+    ('sub_type', int64),
+    ('sub_ID', int64),
+])
+
+condensed_interactions = into_dtype([
+    ('proton', bool_),
+    ('max_fractional_energy_loss', float64),
+])
+
+neutron_multigroup = into_dtype([
+    ('hybrid', bool_),
+])
+
+particle_transport_settings = into_dtype([
+    ('active', bool_),
+    ('prioritize_low_energy', bool_),
 ])
 
 settings = into_dtype([
@@ -540,9 +737,12 @@ settings = into_dtype([
     ('census_bank_buffer_ratio', float64),
     ('source_bank_buffer_ratio', float64),
     ('future_bank_buffer_ratio', float64),
-    ('neutron_transport', bool_),
-    ('electron_transport', bool_),
-    ('proton_transport', bool_),
+    ('neutron_transport', particle_transport_settings),
+    ('electron_transport', particle_transport_settings),
+    ('proton_transport', particle_transport_settings),
+    ('photon_transport', particle_transport_settings),
+    ('neutron_multigroup', neutron_multigroup),
+    ('condensed_interactions', condensed_interactions),
     ('neutron_eigenvalue_mode', bool_),
     ('use_neutron_energy_window', bool_),
     ('neutron_energy_min', float64),
@@ -551,10 +751,6 @@ settings = into_dtype([
     ('gpu_strategy', int64),
     ('gpu_async_type', int64),
     ('gpu_storage', int64),
-])
-
-neutron_multigroup = into_dtype([
-    ('hybrid', bool_),
 ])
 
 implicit_capture = into_dtype([
@@ -574,19 +770,27 @@ global_weight_roulette = into_dtype([
 
 weight_windows = into_dtype([
     ('active', bool_),
+    ('ptype', int64),
+    ('time_bounds_offset', int64),
+    ('time_bounds_length', int64),
+    ('Nt', int64),
     ('energy_bounds_offset', int64),
     ('energy_bounds_length', int64),
     ('Ne', int64),
+    ('mu_bounds_offset', int64),
+    ('mu_bounds_length', int64),
+    ('Nmu', int64),
+    ('azi_bounds_offset', int64),
+    ('azi_bounds_length', int64),
+    ('Na', int64),
     ('mesh_ID', int64),
     ('Nx', int64),
     ('Ny', int64),
     ('Nz', int64),
-    ('lower_weights_offset', int64),
-    ('lower_weights_length', int64),
-    ('target_weights_offset', int64),
-    ('target_weights_length', int64),
-    ('upper_weights_offset', int64),
-    ('upper_weights_length', int64),
+    ('polar_reference', float64, (3,)),
+    ('N_WW_parameters', int64),
+    ('weights_offset', int64),
+    ('weights_length', int64),
 ])
 
 population_control = into_dtype([
@@ -594,11 +798,13 @@ population_control = into_dtype([
 ])
 
 technique = into_dtype([
-    ('neutron_multigroup', neutron_multigroup),
     ('implicit_capture', implicit_capture),
     ('weighted_emission', weighted_emission),
     ('global_weight_roulette', global_weight_roulette),
-    ('weight_windows', weight_windows),
+    ('neutron_weight_windows', weight_windows),
+    ('electron_weight_windows', weight_windows),
+    ('proton_weight_windows', weight_windows),
+    ('photon_weight_windows', weight_windows),
     ('population_control', population_control),
 ])
 
@@ -619,16 +825,27 @@ source = into_dtype([
     ('mono_direction', bool_),
     ('white_direction', bool_),
     ('direction', float64, (3,)),
+    ('uniform_polar_cosine', bool_),
+    ('uniform_azimuthal', bool_),
     ('polar_cosine', float64, (2,)),
     ('azimuthal', float64, (2,)),
+    ('polar_cosine_pdf_ID', int64),
+    ('azimuthal_pdf_ID', int64),
     ('mono_energetic', bool_),
     ('discrete_energy', bool_),
+    ('energy_at_polar_cosine_active', bool_),
+    ('energy_at_polar_cosine_is_distribution', bool_),
     ('energy', float64),
     ('energy_pdf_ID', int64),
     ('energy_pmf_ID', int64),
+    ('energy_at_polar_cosine_offset', int64),
+    ('energy_at_polar_cosine_length', int64),
+    ('energy_at_polar_cosine_distribution_ID', int64),
     ('discrete_time', bool_),
+    ('uniform_time', bool_),
     ('time', float64),
     ('time_range', float64, (2,)),
+    ('time_pdf_ID', int64),
     ('particle_type', int64),
     ('probability', float64),
     ('moving', bool_),
@@ -754,6 +971,8 @@ def make_simulation_type(N: dict):
         ('N_polynomial_data', int64),
         ('table_data', table_data, (N['table_data'])),
         ('N_table_data', int64),
+        ('ace_law4_distributions', ace_law4_distribution, (N['ace_law4_distribution'])),
+        ('N_ace_law4_distribution', int64),
         ('distributions', distribution, (N['distribution'])),
         ('N_distribution', int64),
         ('evaporation_distributions', evaporation_distribution, (N['evaporation_distribution'])),
@@ -796,6 +1015,24 @@ def make_simulation_type(N: dict):
         ('N_electron_excitation_reaction', int64),
         ('electron_ionization_reactions', electron_ionization_reaction, (N['electron_ionization_reaction'])),
         ('N_electron_ionization_reaction', int64),
+        ('proton_capture_reactions', proton_capture_reaction, (N['proton_capture_reaction'])),
+        ('N_proton_capture_reaction', int64),
+        ('proton_elastic_scattering_reactions', proton_elastic_scattering_reaction, (N['proton_elastic_scattering_reaction'])),
+        ('N_proton_elastic_scattering_reaction', int64),
+        ('proton_inelastic_scattering_reactions', proton_inelastic_scattering_reaction, (N['proton_inelastic_scattering_reaction'])),
+        ('N_proton_inelastic_scattering_reaction', int64),
+        ('proton_reactions', proton_reaction, (N['proton_reaction'])),
+        ('N_proton_reaction', int64),
+        ('photon_coherent_scattering_reactions', photon_coherent_scattering_reaction, (N['photon_coherent_scattering_reaction'])),
+        ('N_photon_coherent_scattering_reaction', int64),
+        ('photon_incoherent_scattering_reactions', photon_incoherent_scattering_reaction, (N['photon_incoherent_scattering_reaction'])),
+        ('N_photon_incoherent_scattering_reaction', int64),
+        ('photon_pair_production_reactions', photon_pair_production_reaction, (N['photon_pair_production_reaction'])),
+        ('N_photon_pair_production_reaction', int64),
+        ('photon_photoelectric_reactions', photon_photoelectric_reaction, (N['photon_photoelectric_reaction'])),
+        ('N_photon_photoelectric_reaction', int64),
+        ('photon_reactions', photon_reaction, (N['photon_reaction'])),
+        ('N_photon_reaction', int64),
         ('nuclides', nuclide, (N['nuclide'])),
         ('N_nuclide', int64),
         ('elements', element, (N['element'])),
@@ -806,6 +1043,8 @@ def make_simulation_type(N: dict):
         ('N_neutron_multigroup_data', int64),
         ('sources', source, (N['source'])),
         ('N_source', int64),
+        ('secondary_products', secondary_product, (N['secondary_product'])),
+        ('N_secondary_product', int64),
         ('surfaces', surface, (N['surface'])),
         ('N_surface', int64),
         ('cells', cell, (N['cell'])),
@@ -820,8 +1059,8 @@ def make_simulation_type(N: dict):
         ('N_structured_mesh', int64),
         ('uniform_meshes', uniform_mesh, (N['uniform_mesh'])),
         ('N_uniform_mesh', int64),
-        ('collision_tallies', collision_tally, (N['collision_tally'])),
-        ('N_collision_tally', int64),
+        ('interaction_tallies', interaction_tally, (N['interaction_tally'])),
+        ('N_interaction_tally', int64),
         ('tracklength_tallies', tracklength_tally, (N['tracklength_tally'])),
         ('N_tracklength_tally', int64),
         ('surface_crossing_tallies', surface_crossing_tally, (N['surface_crossing_tally'])),
@@ -836,6 +1075,8 @@ def make_simulation_type(N: dict):
         ('bank_census', make_bank_type(N['census_particle'])),
         ('bank_active', make_bank_type(N['active_particle'])),
         ('name', 'U32'),
+        ('source_cdf_offset', int64),
+        ('source_cdf_length', int64),
         ('idx_work', int64),
         ('idx_cycle', int64),
         ('idx_census', int64),
@@ -870,6 +1111,7 @@ def make_simulation_type(N: dict):
         ('mpi_work_iter', int64, (1,)),
         ('runtime_total', float64),
         ('runtime_preparation', float64),
+        ('runtime_data_loading', float64),
         ('runtime_simulation', float64),
         ('runtime_output', float64),
         ('runtime_bank_management', float64),

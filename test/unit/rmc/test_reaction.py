@@ -63,7 +63,7 @@ def sample_emissions(sampler, reaction, nuclide, simulation, data, E_in):
         particles[0]["uz"] = 1.0
         particles[0]["particle_type"] = PARTICLE_NEUTRON
         particles[0]["rng_seed"] = hashed_seed(seed)
-        collision_data = np.zeros(1, type_.collision_data)
+        collision_data = np.zeros(1, type_.interaction_data)
         sampler(reaction, particles, collision_data, nuclide, simulation, data)
 
         size = particle_bank_module.get_bank_size(simulation["bank_active"])
@@ -271,7 +271,7 @@ def sample_emissions_polar(
         particles[0]["uz"] = mu_in
         particles[0]["particle_type"] = PARTICLE_NEUTRON
         particles[0]["rng_seed"] = hashed_seed(seed)
-        collision_data = np.zeros(1, type_.collision_data)
+        collision_data = np.zeros(1, type_.interaction_data)
         sampler(reaction, particles, collision_data, nuclide, simulation, data)
         size = particle_bank_module.get_bank_size(simulation["bank_active"])
         for P in simulation["bank_active"]["particle_data"][:size]:

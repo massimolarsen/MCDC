@@ -36,7 +36,10 @@ def nuclide_simulation(prepare_simulation, monkeypatch):
     def _make(name):
         monkeypatch.setenv("MCDC_LIB", DATA_DIR)
         material = mcdc.Material(nuclide_composition={name: 0.05})
-        container, data = prepare_simulation(cells=(mcdc.Cell(fill=material),))
+        container, data = prepare_simulation(
+            cells=(mcdc.Cell(fill=material),),
+            configure=lambda s: setattr(s.settings.neutron_transport, "active", True),
+        )
         simulation = container[0]
         return simulation, data, simulation["nuclides"][0]
 
@@ -62,7 +65,10 @@ def tabulated_yield_simulation(prepare_simulation, monkeypatch, tmp_path):
     monkeypatch.setenv("MCDC_LIB", str(tmp_path))
 
     material = mcdc.Material(nuclide_composition={"U235": 0.05})
-    container, data = prepare_simulation(cells=(mcdc.Cell(fill=material),))
+    container, data = prepare_simulation(
+        cells=(mcdc.Cell(fill=material),),
+        configure=lambda s: setattr(s.settings.neutron_transport, "active", True),
+    )
     simulation = container[0]
     return simulation, data, simulation["nuclides"][0]
 

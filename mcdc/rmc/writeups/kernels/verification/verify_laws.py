@@ -233,7 +233,7 @@ def load(case, workdir):
 def sample_emissions(E, N, reaction, nuclide, program, data, out_E, out_mu, seed):
     """N collisions at E along +z; every emitted neutron's (E', mu0). Returns count."""
     particles = np.zeros(1, type_.particle)
-    collision = np.zeros(1, type_.collision_data)
+    collision = np.zeros(1, type_.interaction_data)
     bank = program["bank_active"]
     count = 0
     for i in range(N):

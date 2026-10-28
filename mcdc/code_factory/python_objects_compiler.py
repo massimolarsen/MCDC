@@ -9,6 +9,9 @@ from mcdc.object_.transport_model_data import NeutronMultigroupData
 from mcdc.object_.mesh import MeshBase
 from mcdc.object_.neutron_reaction import NeutronReactionBase
 from mcdc.object_.nuclide import Nuclide
+from mcdc.object_.photon_reaction import PhotonReactionBase
+from mcdc.object_.proton_reaction import ProtonReactionBase
+from mcdc.object_.secondary_product import SecondaryProduct
 from mcdc.object_.universe import Universe, Lattice
 from mcdc.object_.simulation import Simulation
 from mcdc.object_.source import Source
@@ -99,6 +102,12 @@ def register_object(object_: MCDCObject, simulation: Simulation) -> bool:
         object_list = simulation.nuclides
     elif isinstance(object_, NeutronReactionBase):
         object_list = simulation.neutron_reactions
+    elif isinstance(object_, ProtonReactionBase):
+        object_list = simulation.proton_reactions
+    elif isinstance(object_, PhotonReactionBase):
+        object_list = simulation.photon_reactions
+    elif isinstance(object_, SecondaryProduct):
+        object_list = simulation.secondary_products
     elif isinstance(object_, Region):
         object_list = simulation.regions
     elif isinstance(object_, Source):
@@ -116,13 +125,9 @@ def register_object(object_: MCDCObject, simulation: Simulation) -> bool:
     # Assign IDs
     object_.ID = len(object_list)
     if isinstance(object_, MCDCPolymorphic):
-        object_.sub_ID = sum(
-            [
-                x.sub_type == object_.sub_type
-                for x in object_list
-                if isinstance(x, MCDCPolymorphic)
-            ]
-        )
+        counter_key = (id(object_list), object_.sub_type)
+        object_.sub_ID = simulation._next_sub_ID.get(counter_key, 0)
+        simulation._next_sub_ID[counter_key] = object_.sub_ID + 1
     object_.compile_ID = simulation.compile_ID
 
     # Assign name if needed (TODO: Resolve IDE error message)

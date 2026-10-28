@@ -60,6 +60,7 @@ def test_collision_edge_unbiased(prepare_simulation, P, antithetic):
     def configure(simulation):
         simulation.settings.N_particle = N
         simulation.settings.use_source_bank = True
+        simulation.settings.neutron_transport.active = True
 
     container, data = prepare_simulation(configure=configure)
     simulation = container[0]
@@ -173,6 +174,7 @@ def test_scattering_correction_unbiased(prepare_simulation, monkeypatch, proposa
     def configure(simulation):
         simulation.settings.N_particle = N
         simulation.settings.use_source_bank = True
+        simulation.settings.neutron_transport.active = True
 
     container, data = prepare_simulation(
         cells=(mcdc.Cell(fill=material),), configure=configure
@@ -247,6 +249,7 @@ def test_scattering_correction_integrated(prepare_simulation, monkeypatch):
     def configure(simulation):
         simulation.settings.N_particle = N
         simulation.settings.use_source_bank = True
+        simulation.settings.neutron_transport.active = True
 
     container, data = prepare_simulation(
         cells=(mcdc.Cell(fill=material),), configure=configure

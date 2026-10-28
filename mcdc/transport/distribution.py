@@ -9,6 +9,7 @@ import mcdc.transport.rng as rng
 
 from mcdc.constant import (
     DISTRIBUTION_EVAPORATION,
+    DISTRIBUTION_ACE_LAW4,
     DISTRIBUTION_KALBACH_MANN,
     DISTRIBUTION_LEVEL_SCATTERING,
     DISTRIBUTION_MAXWELLIAN,
@@ -22,10 +23,20 @@ from mcdc.constant import (
 )
 from mcdc.transport.data import evaluate_data
 from mcdc.transport.util import find_bin
+from mcdc.transport.linalg import make_direction_basis
 
 # ======================================================================================
 # General distribution samplers
 # ======================================================================================
+
+
+@njit
+def sample_normal(rng_state):
+    """Sample a standard normal using the particle's reproducible RNG stream."""
+    # Box-Muller transform; 1 - xi keeps the logarithm's argument positive.
+    radius = math.sqrt(-2.0 * math.log(1.0 - rng.lcg(rng_state)))
+    angle = 2.0 * math.pi * rng.lcg(rng_state)
+    return radius * math.cos(angle)
 
 
 @njit
@@ -46,6 +57,10 @@ def _sample_distribution(E, distribution, rng_state, simulation, data, scale):
     if distribution_type == DISTRIBUTION_TABULATED:
         table = simulation["tabulated_distributions"][ID]
         return sample_tabulated(table, rng_state, simulation, data)
+
+    elif distribution_type == DISTRIBUTION_ACE_LAW4:
+        law4 = simulation["ace_law4_distributions"][ID]
+        return _sample_ace_law4(E, rng_state, law4, data, scale)
 
     elif distribution_type == DISTRIBUTION_MULTITABLE:
         multi_table = simulation["multi_table_distributions"][ID]
@@ -141,53 +156,29 @@ def sample_isotropic_direction(rng_state):
 
 
 @njit
-def sample_direction(polar_cosine, azimuthal, polar_coordinate, rng_state):
-    # Sample polar cosine and azimuthal angle
-    mu = sample_uniform(polar_cosine[0], polar_cosine[1], rng_state)
-    azi = sample_uniform(azimuthal[0], azimuthal[1], rng_state)
-
-    # Apply polar coordinate
-    wx = polar_coordinate[0]
-    wy = polar_coordinate[1]
-    wz = polar_coordinate[2]
-    if abs(wz) >= 0.999:
-        # Axis nearly parallel to z: use a fixed transverse basis
-        ux, uy, uz = 1.0, 0.0, 0.0
-        vx, vy, vz = 0.0, 1.0, 0.0
-    else:
-        inv = 1.0 / math.sqrt(wx * wx + wy * wy)
-
-        ux = -wy * inv
-        uy = wx * inv
-        uz = 0.0
-
-        vx = -wz * wx * inv
-        vy = -wz * wy * inv
-        vz = math.sqrt(wx * wx + wy * wy)
-
-    # Rotate into lab frame
-    s = math.sqrt(max(0.0, 1.0 - mu * mu))
-    cphi = math.cos(azi)
-    sphi = math.sin(azi)
-    dx = s * cphi * ux + s * sphi * vx + mu * wx
-    dy = s * cphi * uy + s * sphi * vy + mu * wy
-    dz = s * cphi * uz + s * sphi * vz + mu * wz
-
-    return dx, dy, dz
-
-
-@njit
 def sample_tabulated(table, rng_state, simulation, data):
     """
     Sample a value from a tabulated distribution.
     """
+
+    value, _ = sample_tabulated_with_interval(table, rng_state, simulation, data)
+    return value
+
+
+@njit
+def sample_tabulated_with_interval(table, rng_state, simulation, data):
+    """Sample a tabulated distribution and return its interpolation interval."""
+
+    xi = rng.lcg(rng_state)
 
     pdf_data = simulation["data"][table["pdf_ID"]]
     pdf_table = simulation["table_data"][pdf_data["sub_ID"]]
 
     cdf = mcdc_get.table_data.aux_vector(0, pdf_table, data)
 
-    xi = rng.lcg(rng_state)
+    # find_bin returns -1 at the first CDF point; avoid reading before the table.
+    if xi <= cdf[0]:
+        return mcdc_get.table_data.x(0, pdf_table, data), 0
     idx = find_bin(xi, cdf)
 
     c0 = mcdc_get.table_data.aux(0, idx, pdf_table, data)
@@ -201,15 +192,8 @@ def sample_tabulated(table, rng_state, simulation, data):
     # Tabulated pdfs are either histogram or linear.
     interpolation = mcdc_get.table_data.interpolations(0, pdf_table, data)
 
-    return invert_tabulated_segment(
-        xi,
-        c0,
-        v0,
-        v1,
-        p0,
-        p1,
-        interpolation,
-    )
+    value = invert_tabulated_segment(xi, c0, v0, v1, p0, p1, interpolation)
+    return value, idx
 
 
 @njit
@@ -256,6 +240,7 @@ def sample_pmf(pmf, rng_state, data):
 
 @njit
 def sample_white_direction(nx, ny, nz, rng_state):
+    """Sample a cosine-weighted hemisphere about the normalized reference."""
     # Sample polar cosine
     mu = math.sqrt(rng.lcg(rng_state))
 
@@ -263,25 +248,143 @@ def sample_white_direction(nx, ny, nz, rng_state):
     azi = 2.0 * PI * rng.lcg(rng_state)
     cos_azi = math.cos(azi)
     sin_azi = math.sin(azi)
-    Ac = (1.0 - mu**2) ** 0.5
+    sin_polar = math.sqrt(max(0.0, 1.0 - mu * mu))
+    u1x, u1y, u1z, u2x, u2y, u2z = make_direction_basis(nx, ny, nz)
 
-    if abs(nz) != 1.0:
-        B = (1.0 - nz**2) ** 0.5
-        C = Ac / B
-
-        x = nx * mu + (nx * nz * cos_azi - ny * sin_azi) * C
-        y = ny * mu + (ny * nz * cos_azi + nx * sin_azi) * C
-        z = nz * mu - cos_azi * Ac * B
-
-    # If dir = 0i + 0j + k, interchange z and y in the formula
-    else:
-        B = (1.0 - ny**2) ** 0.5
-        C = Ac / B
-
-        x = nx * mu + (nx * ny * cos_azi - nz * sin_azi) * C
-        z = nz * mu + (nz * ny * cos_azi + nx * sin_azi) * C
-        y = ny * mu - cos_azi * Ac * B
+    x = sin_polar * cos_azi * u1x + sin_polar * sin_azi * u2x + mu * nx
+    y = sin_polar * cos_azi * u1y + sin_polar * sin_azi * u2y + mu * ny
+    z = sin_polar * cos_azi * u1z + sin_polar * sin_azi * u2z + mu * nz
     return x, y, z
+
+
+@njit
+def sample_ace_law4(E, rng_state, law4, data):
+    """Sample an ACE LAW 4 table without treating discrete lines as a PDF grid."""
+    return _sample_ace_law4(E, rng_state, law4, data, False)
+
+
+@njit
+def _sample_ace_law4(E, rng_state, law4, data, scale):
+    grid = mcdc_get.ace_law4_distribution.energy_all(law4, data)
+    n_tables = len(grid)
+    interval_index = -1
+    fraction = 0.0
+
+    if E <= grid[0]:
+        table_index = 0
+    elif E >= grid[-1]:
+        table_index = n_tables - 1
+    else:
+        interval_index = find_bin(E, grid)
+        fraction = (E - grid[interval_index]) / (
+            grid[interval_index + 1] - grid[interval_index]
+        )
+        table_index = interval_index
+        if rng.lcg(rng_state) < fraction:
+            table_index += 1
+
+    start = mcdc_get.ace_law4_distribution.offset(table_index, law4, data)
+    if table_index + 1 < n_tables:
+        end = mcdc_get.ace_law4_distribution.offset(table_index + 1, law4, data)
+    else:
+        end = law4["value_length"]
+    n_discrete = mcdc_get.ace_law4_distribution.n_discrete(table_index, law4, data)
+
+    xi = rng.lcg(rng_state)
+    for index in range(start, start + n_discrete):
+        if xi < mcdc_get.ace_law4_distribution.cdf(index, law4, data):
+            return mcdc_get.ace_law4_distribution.value(index, law4, data)
+
+    continuum_start = start + n_discrete
+    if continuum_start == end - 1:
+        return mcdc_get.ace_law4_distribution.value(end - 1, law4, data)
+
+    interpolation = mcdc_get.ace_law4_distribution.interpolation(
+        table_index, law4, data
+    )
+    for index in range(continuum_start, end - 1):
+        cdf_next = mcdc_get.ace_law4_distribution.cdf(index + 1, law4, data)
+        if xi <= cdf_next:
+            sample = invert_tabulated_segment(
+                xi,
+                mcdc_get.ace_law4_distribution.cdf(index, law4, data),
+                mcdc_get.ace_law4_distribution.value(index, law4, data),
+                mcdc_get.ace_law4_distribution.value(index + 1, law4, data),
+                mcdc_get.ace_law4_distribution.pdf(index, law4, data),
+                mcdc_get.ace_law4_distribution.pdf(index + 1, law4, data),
+                interpolation,
+            )
+            if scale and interval_index >= 0:
+                sample = _scale_ace_law4_continuum(
+                    sample,
+                    table_index,
+                    interval_index,
+                    fraction,
+                    law4,
+                    data,
+                )
+            return sample
+
+    return mcdc_get.ace_law4_distribution.value(end - 1, law4, data)
+
+
+@njit
+def _scale_ace_law4_continuum(
+    sample, selected_index, interval_index, fraction, law4, data
+):
+    lower_start = mcdc_get.ace_law4_distribution.offset(interval_index, law4, data)
+    upper_start = mcdc_get.ace_law4_distribution.offset(interval_index + 1, law4, data)
+    lower_discrete = mcdc_get.ace_law4_distribution.n_discrete(
+        interval_index, law4, data
+    )
+    upper_discrete = mcdc_get.ace_law4_distribution.n_discrete(
+        interval_index + 1, law4, data
+    )
+    lower_end = (
+        mcdc_get.ace_law4_distribution.offset(interval_index + 1, law4, data)
+        if interval_index + 1 < law4["energy_length"]
+        else law4["value_length"]
+    )
+    upper_end = (
+        mcdc_get.ace_law4_distribution.offset(interval_index + 2, law4, data)
+        if interval_index + 2 < law4["energy_length"]
+        else law4["value_length"]
+    )
+    if (
+        lower_start + lower_discrete >= lower_end
+        or upper_start + upper_discrete >= upper_end
+    ):
+        return sample
+
+    selected_start = mcdc_get.ace_law4_distribution.offset(selected_index, law4, data)
+    selected_discrete = mcdc_get.ace_law4_distribution.n_discrete(
+        selected_index, law4, data
+    )
+    selected_end = (
+        mcdc_get.ace_law4_distribution.offset(selected_index + 1, law4, data)
+        if selected_index + 1 < law4["energy_length"]
+        else law4["value_length"]
+    )
+    selected_min = mcdc_get.ace_law4_distribution.value(
+        selected_start + selected_discrete, law4, data
+    )
+    selected_max = mcdc_get.ace_law4_distribution.value(selected_end - 1, law4, data)
+    if selected_max <= selected_min:
+        return sample
+
+    lower_min = mcdc_get.ace_law4_distribution.value(
+        lower_start + lower_discrete, law4, data
+    )
+    lower_max = mcdc_get.ace_law4_distribution.value(lower_end - 1, law4, data)
+    upper_min = mcdc_get.ace_law4_distribution.value(
+        upper_start + upper_discrete, law4, data
+    )
+    upper_max = mcdc_get.ace_law4_distribution.value(upper_end - 1, law4, data)
+    target_min = lower_min + fraction * (upper_min - lower_min)
+    target_max = lower_max + fraction * (upper_max - lower_max)
+    return target_min + (sample - selected_min) * (
+        (target_max - target_min) / (selected_max - selected_min)
+    )
 
 
 @njit
@@ -303,7 +406,8 @@ def _sample_multi_table(E, rng_state, multi_table, simulation, data, scale):
     f = 0.0
 
     # Below grid: use first table without unit-base scaling.
-    if E < grid[0]:
+    # Include equality: find_bin returns -1 at the first point.
+    if E <= grid[0]:
         idx = 0
         scale = False
 

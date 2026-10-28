@@ -5,6 +5,21 @@ import numba as nb
 from numba import njit
 from typing import Sequence
 
+from mcdc.transport.linalg import make_direction_basis
+
+from mcdc.constant import PARTICLE_ANY, PARTICLE_TYPE_NAME_PAIRS
+
+
+@njit
+def particle_name(particle_type):
+    """Return the name of a particle type."""
+    for code, name in PARTICLE_TYPE_NAME_PAIRS:
+        if particle_type == code:
+            return name
+    if particle_type == PARTICLE_ANY:
+        return "any particle"
+    return f"unknown particle type {particle_type}"
+
 
 @njit
 def find_bin_with_rules(value, grid, epsilon, go_lower):
@@ -145,6 +160,53 @@ def semilogy_interpolation(x, x1, x2, y1, y2):
 def log_interpolation(x, x1, x2, y1, y2):
     m = math.log(y2 / y1) / math.log(x2 / x1)
     return y1 * (x / x1) ** m
+
+
+# ======================================================================================
+# Angle conversion utilities
+# ======================================================================================
+
+
+@njit
+def calculate_angles(particle_container, polar_reference):
+    """
+    Calculate particle mu and azimuthal angle from given reference vector
+
+    Parameters
+    ----------
+    particle_container : ndarray
+      Container holding the particle.
+    polar_reference : ndarray
+      3D polar reference vector
+
+    Returns
+    -------
+    mu : float
+      Mu of particle relative to reference vector
+    azimuthal : float
+      Azimuthal angle of particle relative to reference vector
+    """
+    particle = particle_container[0]
+    ux = particle["ux"]
+    uy = particle["uy"]
+    uz = particle["uz"]
+
+    px = polar_reference[0]
+    py = polar_reference[1]
+    pz = polar_reference[2]
+
+    mu = ux * px + uy * py + uz * pz
+
+    # Make azimuthal direction basis for the polar reference
+    u1x, u1y, u1z, u2x, u2y, u2z = make_direction_basis(px, py, pz)
+
+    # Particle vector in terms of u1 and u2 (dot products)
+    rel_ux = ux * u1x + uy * u1y + uz * u1z
+    rel_uy = ux * u2x + uy * u2y + uz * u2z
+
+    azimuthal = math.atan2(rel_uy, rel_ux)
+
+    return mu, azimuthal
 
 
 # ======================================================================================

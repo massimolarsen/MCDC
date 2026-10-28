@@ -18,6 +18,7 @@ from mcdc.constant import (
     REFERENCE_FRAME_COM,
     REFERENCE_FRAME_LAB,
 )
+from mcdc.object_.secondary_product import SecondaryProduct
 from mcdc.object_.base import MCDCPolymorphic
 from mcdc.object_.data import DataBase, DataTable, encode_interpolation
 from mcdc.object_.distribution import (
@@ -54,8 +55,11 @@ class NeutronReactionBase(MCDCPolymorphic):
     reference_frame: int
     q_value: float64
 
+    secondary_products: list[SecondaryProduct]
+
     def __init__(self, MT, xs, xs_offset, reference_frame, q_value):
         super().__init__()
+        self.secondary_products = []
         self.MT = MT
         self.xs = xs
         self.xs_offset_ = xs_offset
@@ -366,23 +370,6 @@ def set_angular_distribution(h5_group, simulation):
     return angle_type, mu
 
 
-def _temperature_interpolation(h5_group):
-    """
-    Interpolation laws and boundaries of an evaporation or Maxwellian nuclear
-    temperature table. No regions (ACE NR = 0) means linear-linear over the whole
-    table. Older libraries name the Maxwellian dataset temperature_interpolation.
-    """
-    key = "temperature_interpolations"
-    if key not in h5_group:
-        key = "temperature_interpolation"
-    interpolations = [
-        encode_interpolation(x.decode("utf-8")) for x in h5_group[key][()]
-    ]
-    if len(interpolations) == 0:
-        return INTERPOLATION_LINEAR, None
-    return interpolations, h5_group["interpolation_boundaries"][()]
-
-
 def set_energy_distribution(h5_group):
     """Create an outgoing-energy distribution from an HDF5 group."""
 
@@ -405,7 +392,9 @@ def set_energy_distribution(h5_group):
         energy = h5_group[f"temperature_energy_grid"][()] * 1e6  # MeV to eV
         temperature = h5_group[f"temperature"][()] * 1e6  # MeV to eV
         restriction_energy = h5_group[f"restriction_energy"][()] * 1e6  # MeV to eV
-        interpolations, interpolation_boundaries = _temperature_interpolation(h5_group)
+        interpolations, interpolation_boundaries = _load_temperature_interpolation(
+            h5_group
+        )
 
         energy_spectrum = DistributionEvaporation(
             energy,
@@ -419,7 +408,9 @@ def set_energy_distribution(h5_group):
         energy = h5_group[f"temperature_energy_grid"][()] * 1e6  # MeV to eV
         temperature = h5_group[f"temperature"][()] * 1e6  # MeV to eV
         restriction_energy = h5_group[f"restriction_energy"][()] * 1e6  # MeV to eV
-        interpolations, interpolation_boundaries = _temperature_interpolation(h5_group)
+        interpolations, interpolation_boundaries = _load_temperature_interpolation(
+            h5_group
+        )
 
         energy_spectrum = DistributionMaxwellian(
             energy,
@@ -481,3 +472,25 @@ def set_energy_distribution(h5_group):
         print_error(f"Unsupported energy spectrum of type {spectrum_type}")
 
     return energy_spectrum
+
+
+def _load_temperature_interpolation(h5_group):
+    """Load an explicit or implicit temperature-table interpolation rule."""
+    # Older generated libraries used the singular dataset name for Maxwellian
+    # spectra.  Accept it so those libraries remain usable.
+    dataset_name = "temperature_interpolations"
+    if dataset_name not in h5_group:
+        dataset_name = "temperature_interpolation"
+
+    interpolation_names = h5_group[dataset_name][()]
+
+    # ACE uses zero interpolation regions for its default linear-linear rule.
+    # Return the scalar form so DataTable supplies the full-table boundary.
+    if len(interpolation_names) == 0:
+        return encode_interpolation("linear"), None
+
+    interpolations = [
+        encode_interpolation(name.decode("utf-8")) for name in interpolation_names
+    ]
+    interpolation_boundaries = h5_group["interpolation_boundaries"][()]
+    return interpolations, interpolation_boundaries

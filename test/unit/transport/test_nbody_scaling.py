@@ -53,7 +53,10 @@ def nbody_library(tmp_path, monkeypatch):
 
 def test_nbody_energy_scales_with_incident_energy(prepare_simulation, nbody_library):
     material = mcdc.Material(nuclide_composition={"H1": 0.05})
-    container, data = prepare_simulation(cells=(mcdc.Cell(fill=material),))
+    container, data = prepare_simulation(
+        cells=(mcdc.Cell(fill=material),),
+        configure=lambda s: setattr(s.settings.neutron_transport, "active", True),
+    )
     simulation = container[0]
     nuclide = simulation["nuclides"][0]
     ID = mcdc_get.nuclide.neutron_inelastic_scattering_reaction_IDs(0, nuclide, data)

@@ -12,6 +12,8 @@ import mcdc.mcdc_set.polynomial_data as polynomial_data
 
 import mcdc.mcdc_set.table_data as table_data
 
+import mcdc.mcdc_set.ace_law4_distribution as ace_law4_distribution
+
 import mcdc.mcdc_set.kalbach_mann_distribution as kalbach_mann_distribution
 
 import mcdc.mcdc_set.multi_table_distribution as multi_table_distribution
@@ -24,7 +26,11 @@ import mcdc.mcdc_set.electron_reaction as electron_reaction
 
 import mcdc.mcdc_set.electron_ionization_reaction as electron_ionization_reaction
 
+import mcdc.mcdc_set.secondary_product as secondary_product
+
 import mcdc.mcdc_set.element as element
+
+import mcdc.mcdc_set.photon_photoelectric_reaction as photon_photoelectric_reaction
 
 import mcdc.mcdc_set.neutron_multigroup_data as neutron_multigroup_data
 
@@ -35,6 +41,12 @@ import mcdc.mcdc_set.structured_mesh as structured_mesh
 import mcdc.mcdc_set.neutron_reaction as neutron_reaction
 
 import mcdc.mcdc_set.neutron_inelastic_scattering_reaction as neutron_inelastic_scattering_reaction
+
+import mcdc.mcdc_set.proton_inelastic_scattering_reaction as proton_inelastic_scattering_reaction
+
+import mcdc.mcdc_set.photon_reaction as photon_reaction
+
+import mcdc.mcdc_set.proton_reaction as proton_reaction
 
 import mcdc.mcdc_set.settings as settings
 

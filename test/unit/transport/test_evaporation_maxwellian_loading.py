@@ -58,7 +58,10 @@ def library(tmp_path, monkeypatch):
 
 def test_evaporation_and_maxwellian_load_and_sample(prepare_simulation, library):
     material = mcdc.Material(nuclide_composition={"H1": 0.05})
-    container, data = prepare_simulation(cells=(mcdc.Cell(fill=material),))
+    container, data = prepare_simulation(
+        cells=(mcdc.Cell(fill=material),),
+        configure=lambda s: setattr(s.settings.neutron_transport, "active", True),
+    )
     simulation = container[0]
     nuclide = simulation["nuclides"][0]
 

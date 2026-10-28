@@ -26,6 +26,7 @@ def count_delayed(prepare_simulation, monkeypatch, all_prompt, N_fission=2000):
 
     def configure(simulation):
         simulation.settings.neutron_fission_all_prompt = all_prompt
+        simulation.settings.neutron_transport.active = True
         simulation.settings.active_bank_buffer = 100
 
     container, data = prepare_simulation(
@@ -46,7 +47,7 @@ def count_delayed(prepare_simulation, monkeypatch, all_prompt, N_fission=2000):
         particles[0]["uz"] = 1.0
         particles[0]["particle_type"] = PARTICLE_NEUTRON
         particles[0]["rng_seed"] = seed
-        collision_data = np.zeros(1, type_.collision_data)
+        collision_data = np.zeros(1, type_.interaction_data)
 
         sample_fission(reaction, particles, collision_data, nuclide, simulation, data)
 
