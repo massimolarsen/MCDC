@@ -1,11 +1,17 @@
 \documentclass[11pt]{article}
 \input{../preamble}
-\title{Continuous-energy photon RMC for a CubeSat: operator, trials and the go/no-go gate}
+\title{Photon collision-source hybrids for a CubeSat: MC/DC's photon operator, uncollided and once-collided ray tracing}
 \date{}
 \begin{document}
 \maketitle
 
 \section{Purpose and scope}
+\paragraph{Not Residual Monte Carlo.} The methods measured here are collision-source
+hybrids: deterministic ray tracing of the first collision orders plus one Monte Carlo
+pass for the remainder, with no trial space and no iteration. They are kept as the
+controls that a photon RMC method has to beat. Iterative RMC with a projected trial
+space for photons is tested separately (\texttt{photon\_rmc\_0d.tex}).
+
 This note asks whether continuous-energy (CE) Residual Monte Carlo can beat standard
 Monte Carlo (SMC) for photon transport in the 1U CubeSat of
 \texttt{examples/200MeV\_Cubesat\_with\_data} (branch \texttt{example/200MeV-cubesat}),
@@ -241,7 +247,7 @@ photon's ray has optical depth $\tau$ through material; the collision is forced:
 distance has density $\Sigma_t e^{-\tau(s)}/(1-e^{-\tau})$ (inverse CDF over the ordered
 box segments) and the weight is multiplied by $P = 1 - e^{-\tau}$. The emerging photons
 are drawn from the kernels of Sec.~2 and banked.
-\item \textbf{RMC, $\tilde\psi = \psi_0 + \psi_1$}: $R_0$ and $R_1$ by RQMC, plus the banked
+\item \textbf{CS2 (two-term collision source), $\tilde\psi = \psi_0 + \psi_1$}: $R_0$ and $R_1$ by RQMC, plus the banked
 residual $q_2 = K\psi_1$: every first-collided photon of the FCS construction is forced
 to collide once more (weight times its own $P$) and the emerging photons are banked.
 \end{itemize}
@@ -265,7 +271,9 @@ after the banked photon is MC/DC's physics. The agreement of the three totals
 errors.
 \paragraph{Relation to known methods.} With $\tilde\psi = \psi_0$ this is the classical
 first-collision-source hybrid. With $\tilde\psi = \psi_0 + \psi_1$ it is that hybrid
-extended by one collision order, i.e.\ RMC with a two-term Neumann trial. No
+extended by one collision order (CS2): one RMC-identity correction of a two-term
+Neumann trial, without a trial space or iterations, so not RMC in the sense of the
+other notes. No
 literature search for prior uses of the second construction has been made; it should
 precede any claim of novelty.
 
@@ -273,7 +281,7 @@ precede any claim of novelty.
 Times are single-rank wall times of sampling plus MC/DC transport, excluding compilation
 (a warm-up run on a small bank of every method is done first) and data loading. The
 deterministic parts are computed once per SV and their time and RQMC error are added.
-Errors of FCS and RMC are the spread of independent replicas (a source photon can bank
+Errors of FCS and CS2 are the spread of independent replicas (a source photon can bank
 two correlated annihilation photons); SMC errors are MC/DC's history standard errors
 (independent analog histories), summed over replicas. The time to a 1\% relative error
 on the total is
@@ -284,16 +292,16 @@ with $\sigma_{\rm MC}^2 t_{\rm MC}$ constant in the number of histories.
 
 \subsection{Results}\label{sec:fomresults}
 \texttt{fom.py --sources 2e4 --smc-sources 5e4 --replicas 8 --fom-replicas 16}
-(\texttt{results/fom\_v2.json}): SMC $8\times5\cdot10^4$ source photons, FCS and RMC
+(\texttt{results/fom\_v2.json}): SMC $8\times5\cdot10^4$ source photons, FCS and CS2
 $16\times2\cdot10^4$ each. Sampling plus transport per source photon: SMC 0.74\,ms,
-FCS 0.34\,ms, RMC 0.33\,ms (the forced methods bank about one photon per source photon,
+FCS 0.34\,ms, CS2 0.33\,ms (the forced methods bank about one photon per source photon,
 but start them inside the spacecraft). $R_0$ and $R_1$ took 0.01--0.04\,s and 0.14--0.15\,s
 per SV ($2^{10}\times8$ points), with relative errors $\le 4\times10^{-4}$ and
 $\le 5\times10^{-3}$.
 \begin{center}
 \begin{tabular}{lccc}
 \toprule
-SV & SMC & FCS & RMC ($\tilde\psi=\psi_0+\psi_1$) \\
+SV & SMC & FCS & CS2 ($\tilde\psi=\psi_0+\psi_1$) \\
 \midrule
 obc   & $(1.7927 \pm 0.024)\times10^{-2}$ & $(1.7957 \pm 0.0034)\times10^{-2}$ & $(1.7995 \pm 0.0014)\times10^{-2}$ \\
 eps   & $(1.1235 \pm 0.014)\times10^{-2}$ & $(1.1604 \pm 0.0047)\times10^{-2}$ & $(1.1599 \pm 0.0011)\times10^{-2}$ \\
@@ -302,13 +310,13 @@ comms & $(8.311 \pm 0.32)\times10^{-4}$ & $(8.808 \pm 0.065)\times10^{-4}$ & $(8
 \bottomrule
 \end{tabular}
 \end{center}
-FCS and RMC agree with each other in every SV ($|z| \le 0.7$) and with SMC within
+FCS and CS2 agree with each other in every SV ($|z| \le 0.7$) and with SMC within
 $|z| \le 2.55$ (eps; the same SMC replicas are also low against the independent
-$10^6$-history run of G2, $1.162\times10^{-2}$, which agrees with FCS and RMC).
+$10^6$-history run of G2, $1.162\times10^{-2}$, which agrees with FCS and CS2).
 \begin{center}
 \begin{tabular}{lccccc}
 \toprule
-SV & $T_{1\%}$ SMC & $T_{1\%}$ FCS & $T_{1\%}$ RMC & RMC vs FCS & MC-part FOM, RMC/FCS \\
+SV & $T_{1\%}$ SMC & $T_{1\%}$ FCS & $T_{1\%}$ CS2 & CS2 vs FCS & MC-part FOM, CS2/FCS \\
 \midrule
 obc   & 547\,s  & 3.9\,s  & 0.50\,s & 7.8$\times$ & 12.6 \\
 eps   & 472\,s  & 17.8\,s & 0.58\,s & 31$\times$  & 44 \\
@@ -330,11 +338,12 @@ methods measured in adjacent phases are less affected, but not immune.
 \begin{itemize}
 \item In this geometry (thin structures, $M = 0.077$) the uncollided ray trace removes
 most of the SMC cost: FCS alone is 26--139$\times$ faster than SMC to a 1\% SV total.
-That gain belongs to the classical hybrid, not to RMC.
-\item The two-term Neumann trial is a CE RMC trial that MC/DC's photon kernels make
-cheap and exact, and its residual is non-negative. It is a further 8--31$\times$ over FCS
-(436--1800$\times$ over SMC) on the SV totals. That is the RMC-specific gain measured here,
-and it is large enough to justify building it properly.
+That gain belongs to the classical hybrid.
+\item The two-term Neumann construction (CS2), which MC/DC's photon kernels make
+cheap and exact with a non-negative remainder, is a further 8--31$\times$ over FCS
+(436--1800$\times$ over SMC) on the SV totals. It is a stronger control for photon RMC,
+not an RMC result: iterative RMC with a projected trial is tested in
+\texttt{photon\_rmc\_0d.tex}.
 \item The deterministic $R_0$, $R_1$ cost is per response region (here 0.15\,s per SV).
 For many responses (spectra in many cells, mesh tallies) it grows linearly while the
 Monte Carlo part is shared, and would erode the gain; a pointwise or adjoint-weighted

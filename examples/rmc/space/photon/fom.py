@@ -6,8 +6,9 @@ with one compiled MC/DC program and the same banked-source path
   smc     analog: source photons on the six faces, transported by MC/DC
   fcs     first-collision source: R0 by ray tracing + MC/DC transport of the
           first-collision source (forced first collision, weight 1 - exp(-tau))
-  rmc     once-collided trial: R0 + R1 by RQMC + MC/DC transport of the residual
-          K psi_1 (second-collision source: forced first and second collisions)
+  rmc     CS2 (labelled rmc in the output; not iterative RMC): R0 + R1 by RQMC +
+          MC/DC transport of K psi_1 (second-collision source: forced first and second
+          collisions)
 
     MCDC_LIB=<hdf5lib-electrons> python fom.py --sources 20000 --replicas 8 --fom-replicas 16
 

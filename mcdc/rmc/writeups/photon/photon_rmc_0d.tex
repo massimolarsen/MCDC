@@ -1,0 +1,127 @@
+\documentclass[11pt]{article}
+\input{../preamble}
+\title{Residual Monte Carlo for continuous-energy photons in an infinite medium}
+\date{}
+\begin{document}
+\maketitle
+
+\section{Purpose}
+First test of iterative Residual Monte Carlo (trial space, residual, transport of the
+residual by MC/DC unchanged, projection, update) with MC/DC's continuous-energy photon
+physics. Space is removed (an infinite homogeneous medium) so that only the energy
+kernels are exercised, as the neutron CE work did before the slab
+(\texttt{method/rmc\_math.tex}). Code: \texttt{examples/rmc/photon\_rmc/rmc0d.py}.
+The collision-source hybrids of \texttt{photon\_gate.tex} are not RMC and are not used here.
+
+\section{Equation}
+A homogeneous medium (Al, $N = 0.060261$\,b$^{-1}$cm$^{-1}$) is modelled by a reflective
+10\,cm cube with a uniform isotropic source of $E_0$ photons. Per source photon, the
+volume-integrated scalar flux $\Phi(E)$ satisfies
+\begin{equation}
+\Sigma_t(E)\Phi(E) = \delta(E - E_0) + (K\Phi)(E) .
+\end{equation}
+The kernels are those MC/DC samples (\texttt{photon\_gate.tex}, Sec.~2), integrated over
+angle:
+\begin{itemize}
+\item coherent: $\Sigma_{\rm coh}(E)\,\delta(E - E')$. In 0D it changes nothing, so it is
+dropped from both sides exactly: $\Sigma'_t = \Sigma_t - \Sigma_{\rm coh}$, $K' = K - K^{\rm coh}$;
+\item incoherent: $\Sigma_{\rm inc}(E')\,p(E\mid E')$ with the Klein--Nishina density of MC/DC's
+Kahn sampler,
+\begin{equation}
+p(E\mid E') = \frac{1}{E'\,C(\kappa)}\Big(\frac1\varepsilon + \varepsilon - \sin^2\theta\Big),
+\quad \varepsilon = \frac{E}{E'} \in \Big[\frac{1}{1+2\kappa}, 1\Big],\quad
+\kappa = \frac{E'}{m_ec^2},
+\end{equation}
+\begin{equation}
+C(\kappa) = L + \tfrac12(1-\tau^2) - \Big[2aL - 2a(1-\tau) - a^2\big(\tfrac1\tau - 1 - 2L + 1 - \tau\big)\Big],
+\quad \tau = \tfrac{1}{1+2\kappa},\ a = \tfrac1\kappa,\ L = \ln\tfrac1\tau,
+\end{equation}
+(the closed form agrees with adaptive quadrature to $2\times10^{-13}$, and $\int p\,\dd E = 1$
+to $10^{-15}$);
+\item pair production: $2\,\Sigma_{\rm pp}(E')\,\delta(E - m_ec^2)$;
+\item photoelectric: absorption. For Al the fluorescence lines (1.5\,keV) lie below the
+energy window.
+\end{itemize}
+Cross sections are MC/DC's: the sum of each reaction's \texttt{MTnnn} groups of the
+element file, interpolated linearly on the element grid (one element, so no union grid is
+needed). There is no up-scatter, so photons leaving the window $[E_{\min}, E_0]$ downward
+never return and need no kill.
+
+\section{Trial space}
+\begin{equation}
+\tilde\Phi(E) = A_0\,\delta(E - E_0) + A_1\,\delta(E - m_ec^2) + \sum_{g=1}^G c_g\,\mathbb 1_g(E),
+\end{equation}
+with $G$ logarithmic bins on $[E_{\min}, E_0]$ and two line unknowns. The source line is
+exact, $A_0 = 1/\Sigma'_t(E_0)$, because nothing scatters into $E_0$. $A_1$ is the 511\,keV
+annihilation line, an unknown.
+
+\section{Residual}
+$r = \delta(E-E_0) + K'\tilde\Phi - \Sigma'_t\tilde\Phi$ has a continuum part and a line part.
+On the continuum ($E \ne m_ec^2$, $E < E_0$)
+\begin{equation}
+r(E) = \sum_g c_g\!\int_{\max(E_g^-,E)}^{\min(E_g^+, E^{\max}(E))}\!\!\Sigma_{\rm inc}(E')\,p(E\mid E')\,\dd E'
++ A_0\Sigma_{\rm inc}(E_0)\,p(E\mid E_0) + A_1\Sigma_{\rm inc}(m_ec^2)\,p(E\mid m_ec^2)
+- \Sigma'_t(E)\,c_{g(E)},
+\end{equation}
+with $E^{\max}(E) = E/(1 - 2E/m_ec^2)$ for $E < m_ec^2/2$ (else $\infty$), the largest
+incident energy that can scatter to $E$. Each bin integral uses 16-point Gauss--Legendre
+quadrature. At the line,
+\begin{equation}
+r_{511}\,\delta(E - m_ec^2), \qquad
+r_{511} = 2\Big(A_0\Sigma_{\rm pp}(E_0) + \sum_g c_g\!\int_g \Sigma_{\rm pp}\,\dd E'\Big) - \Sigma'_t(m_ec^2)A_1 .
+\end{equation}
+The source line has no residual. The residual is evaluated pointwise, so it contains
+the in-bin shape mismatch of the piecewise-constant trial as well as its bin averages.
+
+\section{Iteration}
+\begin{enumerate}
+\item Proposal: $|r|$ at the midpoints of 4000 logarithmic cells, mixed 0.9 : 0.1 with a
+lethargy-uniform density so every cell has support; energy uniform within the cell.
+\item $N$ residual photons: $N_{511} \propto |r_{511}|$ at $m_ec^2$ with weight $r_{511}/N_{511}$,
+the rest from the proposal $q$ with weight $r(E)/(N_c\,q(E))$ (exact pointwise $r$; unbiased
+for any $q > 0$ on the support).
+\item The photons are placed uniformly in the box with isotropic directions in MC/DC's
+source bank and transported by MC/DC unchanged (signed weights are handled by the
+sign-safe techniques). Track-length tallies on the trial bins, with narrow bins of
+relative half-width $10^{-7}$ at $m_ec^2$ and $E_0$, give $\tilde\varepsilon_g$ (per unit energy)
+and $\tilde\varepsilon_{511}$.
+\item Update $c_g \leftarrow c_g + \tilde\varepsilon_g$, $A_1 \leftarrow A_1 + \tilde\varepsilon_{511}$.
+\end{enumerate}
+In expectation the first iteration from $\tilde\Phi = A_0\delta$ gives the exact bin averages
+$P\Phi$; afterwards the expected correction is zero and each iteration removes the
+statistical error of the previous one, with a variance set by the residual of the
+projected solution, $\|r\| \to \|L(\Phi - P\Phi)\|$, the representation floor. After
+$N_{\rm it}$ iterations the trial is frozen and $N_{\rm pass}$ correction passes are averaged:
+$\hat\Phi_g = c_g + \overline{\tilde\varepsilon_g}$, with the standard error of the passes.
+
+\section{Cost and comparison}
+SMC runs analog source photons through the same compiled program and tallies; its
+errors are MC/DC's history standard errors. Times are single-rank wall times of residual
+evaluation, sampling and transport, after a warm-up that compiles every path. The error
+metric is the rms relative error over the bins whose SMC flux is at least $10^{-3}$ of the
+peak (below about 30\,keV the flux in Al is negligible). FOM $= 1/(\text{rms}^2\,T)$.
+
+\section{Results}\label{sec:results}
+$2\cdot10^4$ residual photons per iteration, 8 iterations, 16 passes; SMC $4\times2\cdot10^5$.
+\begin{center}
+\begin{tabular}{lcccccc}
+\toprule
+case & $\|r\|_1$ floor & max $|z|$ & rms rel.\ RMC & rms rel.\ SMC & $T$ RMC/SMC (s) & FOM ratio \\
+\midrule
+1\,MeV, 40 bins  & 0.38 & 1.94 & $1.00\times10^{-2}$ & $7.8\times10^{-3}$ & 14.0/33.2 & 1.5 \\
+1\,MeV, 80 bins  & 0.20 & 2.35 & $6.9\times10^{-3}$  & $1.18\times10^{-2}$ & 16.0/32.1 & 5.8 \\
+10\,MeV, 40 bins & 0.84 & 2.85 & $5.2\times10^{-3}$  & $5.5\times10^{-3}$ & 15.8/49.9 & 3.6 \\
+10\,MeV, 80 bins & 0.47 & 2.88 & $4.7\times10^{-3}$  & $7.9\times10^{-3}$ & 18.9/50.0 & 7.4 \\
+\bottomrule
+\end{tabular}
+\end{center}
+RMC agrees with SMC (rms $z$ 0.86--1.11). The correction reaches its floor after one
+iteration; the residual mass at the floor (per source photon) halves when the bins are
+halved, i.e.\ it is the in-bin representation error of the flat trial. The 511\,keV line
+amplitude converges ($3.7974 \pm 0.0005$ vs SMC $3.797 \pm 0.007$). FOM gains are only
+1.5--7.4$\times$ even in 0D, because the floor residual is 0.2--0.8 of the source:
+much worse than CE neutrons in 0D, and a 3D problem adds the spatial residual on top.
+The gain grows with bin refinement; linear-in-energy bases or an exact once-scattered
+shape function (Compton edge) are the obvious next trial-space changes, then a slab.
+
+\end{document}
