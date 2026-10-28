@@ -24,3 +24,8 @@ LaTeX notes for `mcdc/rmc`, grouped by topic. Each `.tex` builds on its own
 - `proton/proton_gate.tex`: CE proton RMC gate for the CubeSat: MC/DC's
   condensed-history operator, its step-size limit, the straight-ahead CSDA trial and
   its residual, measurements (`examples/rmc/space/proton`).
+- `proton/proton_rmc_0d.tex`: iterative RMC on MC/DC's proton condensed-history step,
+  written as a Markov chain on step-start energy (so RMC is exact for MC/DC at a given
+  step size; this replaces the Fokker-Planck framing of `proton_gate.tex`); flat vs CSDA
+  energy bases, residual floors vs bins, FOM vs SMC, nuclear-reaction (P1) requirements and
+  the slab/3D outlook (`examples/rmc/proton_rmc`).

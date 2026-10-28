@@ -1,0 +1,235 @@
+\documentclass[11pt]{article}
+\input{../preamble}
+\title{Iterative Residual Monte Carlo on MC/DC's proton condensed-history chain (0D)}
+\date{}
+\begin{document}
+\maketitle
+
+\section{Purpose and scope}
+This note tests whether \emph{iterative} RMC works for MC/DC's continuous-energy proton
+transport. Here iterative RMC means: a trial in a trial space, the residual of that trial,
+signed residual particles transported by MC/DC unchanged, the tallied correction
+projected back onto the trial space, and the update $\tilde\phi \leftarrow \tilde\phi + \tilde\varepsilon$,
+repeated. The test is the simplest one that exercises the real operator: one nuclide (Si-28),
+nuclear reactions off, an infinite medium, and energy as the only variable. Scripts are in
+\texttt{examples/rmc/proton\_rmc/} (\texttt{chain.py}, \texttt{run.py}, \texttt{floor.py},
+\texttt{check\_signs.py}). MC/DC is upstream dev \texttt{bb4eae20} merged into the RMC
+branch (\texttt{935aaae0}).
+
+\section{The operator MC/DC samples}
+\subsection{One step, from the code}
+With nuclear reactions removed from the data file, MC/DC zeroes the proton nuclear cross
+sections (\texttt{mcdc/object\_/nuclide.py:344}). The collision distance is then infinite
+(\texttt{transport/physics/interface.py:84}). In a 2\,m box with the source at the centre
+(the 100\,MeV range in Si is about 3.4\,cm) no step meets a surface, and the time
+boundary and census are infinite by default. The step distance is therefore always the
+condensed limit (\texttt{transport/simulation.py:439,452}),
+\begin{equation}
+d(E) = \frac{f\,E}{S(E)\,\rho}, \qquad
+S(E) = 10^6\,\mathcal S(E/10^6), \qquad \rho = \frac{N\cdot 10^{24}\,\mathrm{awr}}{6.022\cdot10^{23}},
+\end{equation}
+with $f$ the \texttt{max\_fractional\_energy\_loss} and $\mathcal S$ the tabulated mass stopping
+power in MeV\,cm$^2$/g, interpolated linearly and clamped at the table ends
+(\texttt{physics/proton/condensed\_interactions.py:21--50}, \texttt{transport/data.py}).
+\texttt{step\_particle} (\texttt{simulation.py:302}) then runs, in order:
+\begin{enumerate}
+\item \texttt{move\_particle} (\texttt{:499}): the track-length tally scores $d(E)$ at the
+step-start energy $E$, and the particle moves;
+\item \texttt{condensed\_interactions} (\texttt{:506}; \texttt{condensed\_interactions.py:54--100}):
+if $E \le E_{\rm cut} = 0.25$\,MeV the proton is killed (\texttt{:64}); otherwise the loss
+is $\ell = S\rho d + \sigma Z$ with $Z$ standard normal (Box--Muller,
+\texttt{distribution.py:37}), $\sigma^2 = 0.1569\,\rho\,(\bar Z/\bar A)\,d$\,MeV$^2$ with
+unweighted nuclide averages $\bar Z, \bar A$ (\texttt{:77, :252}), clamped to $[0, E]$
+(\texttt{:87}); the direction is rotated by the multiple-scattering angle (\texttt{:141}),
+which does not affect energy.
+\end{enumerate}
+The mean loss is $\mu(E) = S\rho d = f E$ exactly, because the same $S(E)$ sets the step and
+the loss.
+
+\subsection{The chain}
+Let $\chi(E)$ be the density of step-start energies per source proton. The step-start
+energies form a Markov chain with kernel
+\begin{equation}
+P(E'\!\to E) = \frac{1}{\sigma(E')}\varphi\!\Big(\frac{E' - E - \mu(E')}{\sigma(E')}\Big)
++ p_0(E')\,\delta(E - E') + p_E(E')\,\delta(E), \qquad E' > E_{\rm cut},
+\end{equation}
+where $\varphi$ is the standard normal density, $p_0 = \Phi(-\mu/\sigma)$ is the clamp at zero loss
+(the proton restarts at the same energy) and $p_E$ is the clamp at full loss. There are no
+transitions out of $E' \le E_{\rm cut}$. Then
+\begin{equation}
+\chi = q + P\chi, \qquad \phi(E) = d(E)\,\chi(E),
+\label{eq:chain}
+\end{equation}
+where $\phi$ is the track-length flux per unit energy, which is exactly what MC/DC's
+track-length tally integrates over each bin. A banked proton at energy $E$ is one step
+start at $E$, so a bank with signed density $b$ yields tallies of $(I-P)^{-1}b$.
+
+\paragraph{Why the chain and not the Fokker--Planck equation.} RMC is unbiased when the
+residual is computed with the operator that transports the residual particles. Here that
+operator is the chain, which depends on $f$. The Boltzmann--Fokker--Planck limit is not what
+MC/DC samples: the tallies move with $f$ (\texttt{proton/results.md}, gate G4). Every quantity
+below uses the chain, so RMC is exact for MC/DC's proton physics at the chosen $f$, and RMC and
+SMC converge to the same answer.
+
+\paragraph{Mono source.} For $q = \delta(E - E_0)$ the first step is deterministic: it
+scores $d(E_0)$ in the top bin and leaves $q_c(E) = P(E_0 \to E)$. RMC solves
+\eqref{eq:chain} for the continuous remainder with source $q_c$, and adds $d(E_0)$ exactly.
+
+\section{Trial spaces, residual and estimator}
+The window is $(E_{\rm cut}, E_0]$ on $G$ logarithmic bins. Energies never increase, so
+nothing below the window returns, and the residual below $E_{\rm cut}$ is not sampled.
+The trial is $\tilde\chi(E) = c_g\,b(E)$ in bin $g$, with two bases:
+\begin{itemize}
+\item \textbf{flat}: $b = 1/d$, i.e.\ $\tilde\phi$ constant per bin (the standard
+piecewise-constant trial);
+\item \textbf{CSDA}: $b = N_>(E)/(fE)$ with $N_>(E)$ the fraction of source protons born
+above $E$. This is the continuous-slowing-down step-start density of the actual source:
+in CSDA, $\rho S\phi = N_>$ and $d = fE/(\rho S)$ give $\chi = N_>/(fE)$. For a mono source
+$N_> = 1$.
+\end{itemize}
+The bin tally of the trial is $c_g m_g$, with $m_g = \int_g d\,b\,\dd E$ (64-point
+Gauss--Legendre on four panels per bin). The residual is an ordinary density on the window:
+\begin{equation}
+r(E) = q(E) + \int_E^{E_0} \frac{1}{\sigma(E')}\varphi\!\Big(\frac{E'-E-\mu(E')}{\sigma(E')}\Big)\tilde\chi(E')\,\dd E'
++ \big(p_0(E) - 1\big)\tilde\chi(E).
+\end{equation}
+The integral is evaluated by 32-point Gauss--Legendre over
+$E' \in E/(1-f) \pm 14\,\sigma/(1-f)$, split at trial edges; it agrees with a $4\cdot10^6$-point
+trapezoid to about $10^{-8}$ relative. Residual energies are drawn from
+$p = 0.9\,h + 0.1\,u$: $h$ is piecewise constant on a fine grid (spacing $\sigma(E)/3$, about
+$1.1\cdot10^4$ nodes, with every trial edge a node) proportional to the larger $|r|$ at the
+cell ends, and $u$ is log-uniform. Weights are $w = r(E)/p(E)$ with $r$ evaluated exactly at the
+sampled $E$, so $\mathbb E[w] = \int r$ whatever the envelope's accuracy, and $p > 0$
+everywhere. MC/DC transports the banked protons (isotropic at the origin) and the bin
+tallies $T_g$ give $c_g \leftarrow c_g + T_g/m_g$.
+
+\paragraph{Unbiasedness and the estimate.} Given the iterate, the tally of the banked residual
+is an unbiased estimate of $\int_g (\phi - \tilde\phi)$, so for every $n \ge 1$,
+$\mathbb E[\tilde\phi^{(n)}] = \Pi\phi$ (the bin averages). The iterate errors are
+martingale differences. Both the last iterate and the mean of the iterates $n \ge 3$ are
+unbiased estimates of the bin tallies. MC/DC transports signed weights linearly:
+\texttt{check\_signs.py} gives tally$(-w) = -$tally$(w)$ to 0.0 with identical seeds, and an
+alternating $\pm1$ bank sums to $-6\times10^{-6}$ of the positive one.
+
+\section{Verification}
+\begin{itemize}
+\item $\int q_c = 1.0000000$ from the residual of the zero trial.
+\item A deterministic downward sweep of \eqref{eq:chain} on the fine grid gives
+$\phi = d\chi$ within $0.5\%$ of $1/(\rho S)$ (CSDA), and the bin tallies within $0.7\%$ of SMC.
+That residual difference is the sweep's trapezoid discretization.
+\item RMC against SMC, 60 bins, 8 independent replicas each (Sec.~\ref{sec:results}):
+rms $z$ = 0.52--1.25, and max $|z|$ = 0.78--3.85 over 60 bins.
+\item The floor measured inside the runs equals the deterministic floor of the projected
+sweep (\texttt{floor.py}): $0.054$ vs $0.057$, $1.66$ vs $1.55$, and $6.2$ vs $6.2$.
+\end{itemize}
+
+\section{Results}\label{sec:results}
+Si-28 ($N = 0.05$\,b$^{-1}$cm$^{-1}$), $f = 0.01$, $E_0 = 100$\,MeV, 60 bins, 10 iterations of
+$5\cdot10^3$ residual protons per replica, SMC $2\cdot10^4$ per replica, 8 replicas each, one
+rank, compilation excluded. The flat source is uniform on $[20, 100]$\,MeV.
+\begin{center}
+\begin{tabular}{lccc}
+\toprule
+& CSDA basis, flat source & CSDA basis, mono & flat basis, flat source \\
+\midrule
+$\|r\|_1/\|q\|_1$ by iteration & 1, 0.134, 0.061, 0.055, \dots & 1, 1.61, 1.66, \dots & 1, 6.21, 6.07, \dots \\
+floor & 0.054 & 1.66 & 6.2 \\
+$\|\tilde\varepsilon\|/\|\tilde\phi\|$, iterations 2--10 & $1.6\times10^{-2}\to 1$--$3\times10^{-3}$ & 1.5--3.4$\times10^{-2}$ & 3--11$\times10^{-2}$ \\
+per-bin FOM, last iterate (median [range]) & 0.113 [0.023, 11.6] & $1.5\times10^{-4}$ & $4.6\times10^{-5}$ \\
+per-bin FOM, mean of $n\ge3$ & \textbf{2.24} [0.53, 134] & $1.2\times10^{-3}$ & $3.7\times10^{-4}$ \\
+summed relative-variance FOM, mean of $n\ge3$ & 77.5 & $1.4\times10^{-3}$ & $2.1\times10^{-2}$ \\
+\bottomrule
+\end{tabular}
+\end{center}
+FOM is RMC/SMC: (variance $\times$ time) of SMC over that of RMC, where RMC time includes residual
+evaluation and sampling (4--9\% of it). Per proton, SMC and RMC transport cost the same
+(0.63 and 0.58\,ms). With the CSDA basis, RMC wins in the source region ($> 25$\,MeV, where SMC
+carries birth-energy noise) by up to $134\times$, and is near parity below it (median 2.24).
+
+\paragraph{Floor against bin count} (\texttt{floor.py}, $\|r\|_1$ of the projection of the
+sweep; \texttt{results/floor\_vs\_bins.json}):
+\begin{center}
+\begin{tabular}{lccccc}
+\toprule
+$G$ & 15 & 30 & 60 & 120 & 240 \\
+\midrule
+CSDA, flat source & 0.044 & 0.051 & 0.057 & 0.059 & 0.052 \\
+CSDA, mono & 1.53 & 1.53 & 1.55 & 1.57 & 1.70 \\
+flat, flat source & 6.88 & 6.64 & 6.20 & 5.35 & 3.77 \\
+flat, mono & 9.28 & 9.04 & 8.54 & 7.67 & 5.96 \\
+\bottomrule
+\end{tabular}
+\end{center}
+\begin{itemize}
+\item \textbf{Flat bins.} The floor is the drift of a piecewise-constant $\tilde\phi$ under
+a deterministic energy loss. Within each bin the exact $\phi \propto 1/S$ varies by
+$|\Delta S/S|$, and the edge jumps add as much again, so $\|r\|_1 \approx 2\ln(S(E_{\rm cut})/S(E_0)) \approx 8$.
+It falls only slowly as bins approach the step size $fE$.
+\item \textbf{CSDA basis.} Below the source region the residual is about $10^{-3}$ per decade.
+The 0.05 floor is the chain's departure from CSDA: discrete steps and straggling at the
+source edges. It does not depend on bin count.
+\item \textbf{Mono source.} The step-start density just below $E_0$ is a comb: peaks at
+$E_0(1-f)^k$ of width $\sqrt k\,\sigma$ that merge only after about 20 steps. No smooth basis
+represents it, and it leaves 1.5--1.7 of the floor in 90--100\,MeV.
+\end{itemize}
+\paragraph{Why SMC is hard to beat here.} In this chain an SMC history is nearly
+deterministic: its relative standard deviation per bin is about 8\% (from straggling). A
+residual proton at the floor carries $|w| \approx \|r\|_1$ with a random sign, and has a
+per-particle variance of the same order when $\|r\|_1 \approx 0.05$. RMC needs
+$\|r\|_1/\|q\|_1$ well below the per-history relative error of SMC, not just below one.
+
+\section{P1: nuclear reactions}
+Not implemented. What it needs, from the code:
+\begin{itemize}
+\item \textbf{Elastic} (\texttt{physics/proton/native.py:324--414}): target at rest above the
+thermal threshold, COM cosine from a tabulated distribution (\texttt{sample\_distribution}),
+two-body kinematics. That is the structure of the neutron elastic law that
+\texttt{mcdc/rmc/evaluate.py} already inverts.
+\item \textbf{Inelastic} (\texttt{:470--}): mean multiplicity with fractional sampling,
+spectrum selection, and Kalbach--Mann, tabulated or isotropic angles. These are the same
+distribution types as the neutron inelastic samplers that RMC evaluates.
+\item \textbf{Coupling with the step.} The collision distance is drawn with $\Sigma$ at the
+step-start energy and competes with $d(E)$. The track is $\min(d, s)$, the condensed loss
+applies over that length, and the nuclear kernel acts at the post-loss energy. The chain
+kernel becomes
+$e^{-\Sigma d}G_d + \int_0^d \Sigma e^{-\Sigma s}\,(G_s\circ K_{\rm nuc})\,\dd s$
+($G_s$ the Gaussian loss over length $s$), and the flux functional becomes
+$\chi(1-e^{-\Sigma d})/\Sigma$. This is one more one-dimensional integral per residual
+evaluation.
+\item \textbf{Blocker:} the capture branch (\texttt{native.py:223--248}) selects only the last
+capture reaction and does not return, so a captured proton can also undergo inelastic
+scattering. RMC must mirror that kernel exactly, or it must be fixed first.
+\end{itemize}
+
+\section{Verdict for slab and 3D}
+\begin{enumerate}
+\item \textbf{Iterative RMC works on MC/DC's proton operator.} Taking the chain as the
+operator makes RMC exact for MC/DC's condensed history. The residual decays from 1 to its
+floor in about three iterations, and estimates agree with SMC.
+\item \textbf{Efficiency is decided by the trial's energy shape, not by resolution.} The
+standard piecewise-constant trial has floors of 4--9 and loses to SMC by 3--4 orders of
+magnitude. Only a basis carrying the slowing-down shape reaches 0.05, giving a per-bin
+median FOM of 2.2 and up to $134\times$ in the source region. A mono source leaves an
+irreducible comb floor of 1.5.
+\item \textbf{The 0.05 floor will not survive the move to a slab or 3D as is.} In space,
+energy and path length along each direction are tied deterministically
+($E = R^{-1}(R(E_0) - s)$). A separable cell $\times$ energy-bin $\times$ angle basis cannot
+represent that, just as flat energy bins could not represent $1/S$ here, and spatial face
+residuals add to it. The 0D evidence therefore points to floors of order the flat-bin values
+($\ge 4$) unless every cell and angle carries a ray-traced CSDA shape. That shape is the
+straight-ahead trial of \texttt{proton\_gate.tex}, which is within about 1\% on CubeSat totals.
+\item \textbf{With a ray-traced CSDA basis, the residual adds terms that are untested:}
+multiple-scattering spreading of the trial's angular structure (small for a near-isotropic
+environment, $O(1)$ for a beam, like the mono comb), straggling and discrete-step effects
+(the 0.05 here), and surface-truncated steps (the step kernel depends on the distance to the
+next surface). All are evaluable but geometry-dependent.
+\item \textbf{Time dependence} adds a variable without a known advantage here: proton
+transit times are nanoseconds and space environments are quasi-steady. Steady state is
+the relevant case.
+\end{enumerate}
+\paragraph{Next decisive experiment.} A 1D slab chain in $(z, E, \mu)$ with
+surface-truncated steps and multiple scattering, a broad incident spectrum, and a trial of
+cell $\times$ $\mu$-bin coefficients times ray-traced CSDA energy shapes. Measure the floor
+against cells, angles and energy bins, and the FOM against SMC, before any 3D work.
+
+\end{document}
