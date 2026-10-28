@@ -86,13 +86,16 @@ def component(name):
     return next(c for c in COMPONENTS if c[0] == name)
 
 
-def build(particle, energy, energy_grid, N_particle, temperature=None, output="output"):
+def build(particle, energy, energy_grid, N_particle, temperature=None, output="output",
+          void_density=0.0):
     """
     MC/DC simulation of the CubeSat with a `particle` source of `energy` (eV, or an
     [energy, pdf] table) on the six faces. Tallies: `<name>` track-length flux binned
     in `energy_grid` for every component (volume-integrated, per source particle).
     Photons use element compositions; protons and neutrons use nuclides at
-    `temperature` [K].
+    `temperature` [K]. Proton materials take the Bragg-additive stopping power of
+    `stopping_<material>.h5` in MCDC_LIB (proton/prepare_lib.py); the void is silicon at
+    `void_density` [atoms/b-cm].
     """
     import mcdc
 
@@ -104,6 +107,8 @@ def build(particle, energy, energy_grid, N_particle, temperature=None, output="o
             materials[name] = mcdc.Material(
                 name=name, nuclide_composition=NUCLIDES[name], temperature=temperature
             )
+            if particle == "proton":
+                materials[name].add_stopping_power(f"stopping_{name}")
 
     planes = {}
 
@@ -130,8 +135,10 @@ def build(particle, energy, energy_grid, N_particle, temperature=None, output="o
     if particle == "photon":
         empty = mcdc.Material(name="void", element_composition={"Si": 0.0})
     else:
-        empty = mcdc.Material(name="void", nuclide_composition={"Si28": 0.0},
+        empty = mcdc.Material(name="void", nuclide_composition={"Si28": void_density},
                               temperature=temperature)
+        if particle == "proton":
+            empty.add_stopping_power("stopping_Si")
     void_cell = mcdc.Cell(region=void, fill=empty)
 
     # Inward white (cosine-law) sources on the six faces: a uniform isotropic

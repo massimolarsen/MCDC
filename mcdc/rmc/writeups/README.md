@@ -21,3 +21,6 @@ LaTeX notes for `mcdc/rmc`, grouped by topic. Each `.tex` builds on its own
     continuous) and the `flux-xyz` tally moments.
   - `streaming_source.tex`: experimental characteristic source trials, unbiased
     randomized inner and baseline integration, error accounting and scope.
+- `proton/proton_gate.tex`: CE proton RMC gate for the CubeSat: MC/DC's
+  condensed-history operator, its step-size limit, the straight-ahead CSDA trial and
+  its residual, measurements (`examples/rmc/space/proton`).

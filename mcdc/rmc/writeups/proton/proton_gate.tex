@@ -1,0 +1,272 @@
+\documentclass[11pt]{article}
+\input{../preamble}
+\title{Continuous-energy proton RMC for a CubeSat: the condensed-history operator,
+a straight-ahead trial and the go/no-go gate}
+\date{}
+\begin{document}
+\maketitle
+
+\section{Purpose and scope}
+This note asks whether continuous-energy (CE) Residual Monte Carlo can beat standard
+Monte Carlo (SMC) for proton transport in the 1U CubeSat of
+\texttt{examples/200MeV\_Cubesat\_with\_data}, before RMC transport code is written. It
+records (i)~the operator that MC/DC's proton transport samples, step by step as coded;
+(ii)~its limit as the step shrinks and what that means for an RMC residual, which must
+be computed with the operator the residual particles are transported by;
+(iii)~a straight-ahead continuous-slowing-down (CSDA) trial and its residual; and
+(iv)~the gate measurements. Scripts: \texttt{examples/rmc/space/} (\texttt{model.py},
+\texttt{raytrace.py}, \texttt{proton/}); geometry, source and normalization are those of
+\texttt{photon/photon\_gate.tex}, Sec.~2.1: 40 disjoint boxes in a 15\,cm vacuum cube
+with a uniform isotropic incident flux $\psi_b = 1/(\pi A)$, $A = 1350$\,cm$^2$, and a
+track-length tally $R = \int_V\phi\,\dd V$ per source particle ($4V/A$ in an empty cube).
+The source is monoenergetic, $E_0 = 100$\,MeV. Secondary neutrons are not transported.
+
+\section{The proton transport MC/DC samples}
+\subsection{Data}
+TENDL-2021 proton files (\texttt{hdf5libProton/*-0.0K.h5}): nuclear cross sections
+on 0.125--200\,MeV (elastic MT\,2; ``inelastic'' and ``capture'' groups of MTs), mass
+stopping powers $S/\rho$ [MeV\,cm$^2$/g] on 1\,keV--10\,GeV, and radiation lengths
+$X_0$ [g/cm$^2$]. H-1 carries stopping power only; MC/DC sets its nuclear cross sections to
+zero (\texttt{mcdc/object\_/nuclide.py}, \texttt{set\_proton\_data}).
+
+\paragraph{Mixture stopping power.} Without a material table, MC/DC evaluates
+(\texttt{condensed\_interactions.py:240--241}, \texttt{:36--37} for the step limit)
+\begin{equation}
+\frac{\dd E}{\dd s}\Big|_{\rm MC/DC} = \rho \sum_n \Big(\frac S\rho\Big)_n,
+\qquad \rho = \sum_n N_n\,\frac{10^{24}\,\mathrm{awr}_n}{6.022\times10^{23}},
+\end{equation}
+which omits the mass fractions $w_n$ of Bragg additivity,
+$S/\rho = \sum_n w_n (S/\rho)_n$. It is exact for one-nuclide materials only. At
+100\,MeV the unweighted sum is $3.8\times$ the Bragg value for Al7075 (21.2 vs
+5.62\,MeV\,cm$^2$/g) and about $5\times$ for FR4 (H-1 alone contributes 15.3). The gate
+runs therefore give every material a Bragg-additive table through
+\texttt{Material.add\_stopping\_power} (\texttt{proton/prepare\_lib.py}); MC/DC then uses
+$\rho\,(S/\rho)_{\rm mix}$, still with the $\rho$ above. That $\rho$ treats the atomic
+weight ratio (mass in neutron masses) as a mass in u, so densities are 0.86\% low
+(Al7075: 2.786 vs 2.81\,g/cm$^3$).
+
+\subsection{One condensed step, as coded}
+Let $\Sigma(E) = \sum_n N_n\sigma_{t,n}(E)$ be the total nuclear cross section
+(elastic + inelastic + capture, linear-linear) and $\mathcal S(E) = \rho\,(S/\rho)(E)$
+the linear stopping power. From state $(\mathbf x, \bm\Omega, E)$ a step is
+(\texttt{mcdc/transport/simulation.py}, \texttt{step\_particle};
+\texttt{condensed\_interactions.py}):
+\begin{enumerate}
+\item length $d = \min(d_{\rm geo}, d_{\rm col}, f E/\mathcal S(E))$ with
+$d_{\rm col} = -\ln\xi/\Sigma(E)$ and $f$ = \texttt{max\_fractional\_energy\_loss};
+\item track-length tallies score $d$ at the \emph{start-of-step} energy $E$;
+\item move by $d$ along $\bm\Omega$;
+\item if $E \le E_c = 0.25$\,MeV, deposit and kill; otherwise
+$\Delta E = \mathcal S(E)\,d + \sigma_B Z_1$, clamped to $[0, E]$, with Bohr straggling
+$\sigma_B^2 = 0.1569\,\rho\,(\bar Z/\bar A)\,d$\,MeV$^2$ and $\bar Z$, $\bar A$
+\emph{unweighted} averages over the nuclides (\texttt{:252--253});
+\item $E \leftarrow E - \Delta E$; polar deflection
+$\theta = |\theta_0 Z_2|$ with the Highland--Lynch--Dahl width at the post-step energy,
+\begin{equation}
+\theta_0(E, d) = \frac{13.6\,\mathrm{MeV}}{p\beta}\sqrt{\frac{\rho d}{X_0}}\Big(1 + 0.088\log_{10}\frac{\rho d}{X_0}\Big),
+\end{equation}
+azimuth uniform (\texttt{:134--165}); $Z_1, Z_2 \sim N(0,1)$;
+\item if the step ended at $d_{\rm col}$: a nuclear collision at the post-step energy.
+Elastic scattering is two-body in the COM frame with the tabulated cosine; inelastic and
+capture terminate the proton and emit secondaries (protons from the reaction's
+multiplicity and spectra; other species through \texttt{produce\_cross\_species}).
+\end{enumerate}
+$X_0$ of a mixture is recomputed from the nuclides by mass number
+(\texttt{mcdc/object\_/material.py:418--428}) even when a material file supplies one;
+the formula matches \texttt{prepare\_lib.py}, so the values agree.
+
+\subsection{The limit as the step shrinks}
+Over a step the mean energy change is $-\mathcal S(E)d$ and its variance
+$\omega\,d$, $\omega = 0.1569\times10^{12}\rho\bar Z/\bar A$\,eV$^2$/cm. Both are linear in
+$d$, so as $f\to0$ the energy part tends to the Fokker--Planck operator
+$-\partial_E(\mathcal S\psi) - \tfrac12\partial_E^2(\omega\psi)$, with first-order
+(forward Euler) error from the start-of-step $\mathcal S$. The clamp $\Delta E\ge0$ breaks
+this when $\sigma_B \gtrsim \mathcal S d$: the expected loss per step becomes
+$\approx\sigma_B/\sqrt{2\pi}\propto\sqrt d$, and the total over a fixed path
+$\propto 1/\sqrt d$ diverges. In aluminium at 100\,MeV, $\sigma_B/(\mathcal S d)
+\approx 0.029/\sqrt{d[\mathrm{cm}]}$: negligible at the $f = 0.01$ step
+(0.065\,cm, ratio 0.12) but not for steps cut short near a surface.
+
+The angular part does not have a step-independent limit. A small-angle Fokker--Planck
+term $\tfrac{T}{4}\Delta_{\bm\Omega}\psi$ needs a mean-square deflection
+$\langle\theta^2\rangle = T d$ linear in $d$. Here
+$\langle\theta^2\rangle = \theta_0^2$ (half-normal), and
+\begin{equation}
+\frac{\theta_0^2}{d} \propto \frac{\rho}{X_0}\Big(1 + 0.088\log_{10}\frac{\rho d}{X_0}\Big)^2
+\end{equation}
+depends on $d$: between $\rho d/X_0 = 10^{-4}$ and $10^{-2}$ the factor goes from 0.42 to
+0.68. Highland's formula is a fit for the total deflection through a slab, not a
+generator to be applied per step; applying it per step makes the effective $T$ depend
+on $f$ and on where geometry surfaces cut the steps. In addition, the space angle of a
+two-dimensional small-angle Gaussian with projected width $\theta_0$ has
+$\langle\theta^2\rangle = 2\theta_0^2$ (Rayleigh), twice what $|\theta_0 Z|$ gives.
+
+\paragraph{Consequence for RMC.} RMC estimates $\psi - \tilde\psi$ by transporting
+$r = q - L\tilde\psi$ with the code's transport, which is unbiased only if $L$ is the
+operator that transport inverts. For MC/DC's protons no such $L$ exists independently of
+the step sequence. Two ways forward:
+\begin{itemize}
+\item take $L = L_{\rm BFP}$, a Boltzmann--Fokker--Planck operator with chosen
+coefficients, and accept that the residual particles see the condensed-history (CH)
+Green's function. The result is $\tilde\psi + G_{\rm CH} r$ instead of
+$\tilde\psi + G_{\rm BFP} r$; the bias $(G_{\rm CH} - G_{\rm BFP})\,r$ is the CH error
+applied to the residual instead of to the source, smaller than SMC's by about
+$\|r\|/\|q\|$ (untested);
+\item make the step a Markov collision: exponentially distributed step lengths with
+mean $h$ and a fixed deflection/energy-loss kernel $k_h$ give exactly
+$L_h = \bm\Omega\cdot\nabla + \Sigma + 1/h - K - k_h/h$, a Boltzmann operator whose
+kernels are closed form, so the RMC residual is a function. This changes MC/DC's proton
+algorithm (core change; not done here).
+\end{itemize}
+
+\section{The straight-ahead CSDA trial}
+\subsection{Definition}
+Neglect deflection and straggling; keep continuous loss and removal by a cross section
+$\Sigma_{\rm rem}$. Along the ray through $\mathbf x$ in direction $\bm\Omega$ the proton
+enters the cube at $E_0$ and crosses boxes $b$ in order; with the residual range
+$R_m(E) = \int_{E_c}^E \dd E'/\mathcal S_m(E')$ the energy after a chord $\ell_b$ is
+$E \leftarrow R_m^{-1}(R_m(E) - \ell_b)$ (stopped if $R_m(E) \le \ell_b$), and the
+surviving weight is $\exp\big(-\sum_b [G_m(E_{\rm in}) - G_m(E_{\rm out})]\big)$ with
+$G_m(E) = \int_{E_c}^E \Sigma_{{\rm rem},m}/\mathcal S_m\,\dd E'$. For a monoenergetic
+boundary source the trial is
+\begin{equation}
+\tilde\psi(\mathbf x, E, \bm\Omega) = \psi_b\,w(\mathbf x,\bm\Omega)\,
+\delta\big(E - E(\mathbf x,\bm\Omega)\big),
+\end{equation}
+with no Jacobian: particle number is conserved along the characteristic, so the
+energy-integrated flux is $\psi_b w$. The SV tally is
+$\tilde R = (4V/A)\,\mathbb E[w\,\mathbf 1\{E(\mathbf x,\bm\Omega)\in\text{bin}\}]$ over
+$\mathbf x$ uniform in the SV and $\bm\Omega$ uniform, by randomized QMC
+(\texttt{raytrace.py}, \texttt{csda\_tally}; $R_m$, $G_m$ tabulated on 6000 log points
+with MC/DC's $\rho$ and the material $S/\rho$ table, linear in MeV and clamped as
+\texttt{evaluate\_data\_clamped}). Three removal choices are reported:
+$\Sigma_{\rm rem} = \Sigma$ (any nuclear collision), $\Sigma_{\rm ne}$ (inelastic + capture;
+elastic treated as straight through) and $0$.
+
+\subsection{Its residual against a BFP operator}
+On each characteristic the trial solves
+$\bm\Omega\cdot\nabla\tilde\psi - \partial_E(\mathcal S\tilde\psi) + \Sigma_{\rm rem}\tilde\psi = 0$
+exactly and meets the boundary condition, so against
+$L_{\rm BFP} = \bm\Omega\cdot\nabla - \partial_E\mathcal S - \tfrac12\partial_E^2\omega
+- \tfrac T4\Delta_{\bm\Omega} + \Sigma - K$,
+\begin{equation}
+r = \tfrac12\partial_E^2(\omega\tilde\psi) + \tfrac T4\Delta_{\bm\Omega}\tilde\psi
++ K\tilde\psi - (\Sigma - \Sigma_{\rm rem})\tilde\psi .
+\end{equation}
+The last two terms are functions (secondary-proton emission and the elastic in/out
+balance). The first two are not: $\tilde\psi$ is a delta in energy, so the straggling
+term is $\propto\delta''(E - E(\mathbf x,\bm\Omega))$, and $\Delta_{\bm\Omega}$ acts on
+$\delta(E - E(\mathbf x,\bm\Omega))$ through the direction dependence of the path,
+giving $\delta'$ and $\delta''$ terms plus layers on the sphere where $E(\mathbf x,\cdot)$
+or $w(\mathbf x,\cdot)$ jump (rays grazing a box edge). In a uniform isotropic
+environment without material $\tilde\psi$ is isotropic and $\Delta_{\bm\Omega}\tilde\psi = 0$:
+the angular term acts only on the angular structure the materials imprint. A residual
+with $\delta'$ and $\delta''$ parts is a distribution, not a density; it cannot be
+sampled as particles with finite weights. An RMC trial for protons therefore has to be
+smooth in energy and angle (for example, CSDA convolved with Gaussian straggling and a
+small-angle Gaussian in direction), or the operator has to be the Markov step form above.
+
+\section{Measurements}\label{sec:results}
+\emph{Model and runs.} $E_0 = 100$\,MeV, $f = 0.01$, void = Si-28 at
+$10^{-12}$\,atoms/b-cm (a zero density fails in \texttt{material.py:428}, division by
+zero, and would divide by $\rho = 0$ in the step limit), numba, 2 MPI ranks.
+Raw output: \texttt{examples/rmc/space/proton/results/} (\texttt{*\_gate.json}).
+
+\paragraph{G1.} 200 histories (Python mode): all 11 nuclides and the six material
+stopping tables load; SV tallies are of the size $4V/A$.
+
+\paragraph{G2: SMC.} $10^6$ histories: wall time 6.76\,min ($10^5$: 1.74\,min, which
+includes compilation), so about 5.6\,min per $10^6$ histories, 0.67\,ms of core time per
+history. SV totals and standard errors are in Table~\ref{tab:delta}. Nuclear collisions per
+source proton (all components, $\sum\int\Sigma\phi\,\dd V$ from the per-component
+tallies): $M = 0.097$.
+
+\paragraph{G3: straight-ahead trial vs SMC} ($2^{14}$ points $\times$ 16 scrambles per SV,
+1.5--1.8\,s on one core each; RQMC relative error $\lesssim 0.2\%$).
+$\delta = (R_{\rm SMC} - \tilde R)/R_{\rm SMC}$:
+\begin{table}[h]
+\centering
+\begin{tabular}{lcccc}
+\toprule
+SV & $R_{\rm SMC}$ ($f=0.01$) & $\delta$, removal $\Sigma$ & $\delta$, removal $\Sigma_{\rm ne}$ & $\delta$, no removal\\
+\midrule
+obc & $1.624\times10^{-2}\,(0.9\%)$ & $+0.054$ & $-0.001$ & $-0.050$\\
+eps & $1.012\times10^{-2}\,(0.7\%)$ & $+0.059$ & $+0.010$ & $-0.041$\\
+adcs & $9.586\times10^{-2}\,(0.5\%)$ & $+0.089$ & $+0.006$ & $-0.053$\\
+comms & $7.92\times10^{-4}\,(2.6\%)$ & $+0.062$ & $-0.008$ & $-0.057$\\
+\bottomrule
+\end{tabular}
+\caption{Uncertainty of each $\delta$ is the SMC relative standard error in parentheses.}
+\label{tab:delta}
+\end{table}
+
+\noindent With removal by the non-elastic cross section the trial agrees with SMC
+within $1.4\sigma$ in every SV ($|\delta| \le 1\%$). Removing on any nuclear collision
+under-predicts by 5--9\%: nuclear elastic scattering does not take protons out of the SV
+flux. The trial's spectrum (0.5\,MeV bins above 50\,MeV) differs from SMC by a half-$L_1$
+distance of 1.6--2.2\% (comms 4.1\%) against a noise floor of 0.3--0.7\% (3\%): real,
+small differences (no straggling or deflection in the trial; start-of-step scoring in
+SMC). Mean energies agree to 0.05\,MeV (comms 0.9\,MeV).
+
+\paragraph{G4: step size} ($10^6$ histories each, $f = 0.02, 0.01, 0.005$). SV totals
+do not change: $|z| \le 0.52$ for every pair. Spectra do: the mean energy shifts linearly
+with $f$ (about $+0.2$\,MeV from 0.005 to 0.01 and $+0.6$ to 0.7\,MeV from 0.005 to 0.02),
+consistent with tallying at the start-of-step energy (a bias of half a step's loss), and
+bin $\chi^2/\mathrm{dof}$ between $f = 0.02$ and $0.005$ reaches 9--29. Against
+$f = 0.005$ the trial's spectral $L_1$ falls to 1.3--1.7\% (comms 3.4\%), so part of the
+G3 spectral difference is SMC step error. Wall times were 7.5\,min for both $f = 0.005$
+and $0.02$, measured while another 2-rank job shared the machine, so step size is not
+the dominant cost here; these times are not a clean per-step cost.
+
+\section{Verdict}
+\begin{itemize}
+\item The straight-ahead CSDA trial is accurate for SV-integrated proton fluence at
+100\,MeV in this geometry: totals within 1\% (no detected bias at 0.5--2.6\% SMC
+precision) and spectra within 1.3--2.2\% $L_1$, for about 1.6\,s per SV against
+$\approx 670$\,core-seconds for $10^6$ SMC histories. For these responses the
+deterministic trial alone already reaches SMC's accuracy at $\sim10^{-3}$ of its cost;
+an RMC correction would matter only for sub-percent totals, fine spectra, or
+responses the trial does not represent (secondaries, LET).
+\item The obstacle is the operator, not efficiency. MC/DC's proton transport has no
+step-independent operator (per-step Highland width with its $\log$ term, half-normal
+polar angle, the $\Delta E\ge0$ clamp at short steps), and the residual of the
+delta-in-energy trial against any BFP operator contains $\delta'$ and $\delta''$ terms that
+cannot be sampled. Neither is fixed by more histories.
+\item Next decisive experiment (not done): in a standalone slab prototype, replace the CH
+step by a Markov step (exponential step lengths, fixed Gaussian energy-loss and
+small-angle kernels) so that $L_h$ is a Boltzmann operator, build a trial smooth in energy
+(CSDA convolved with Gaussian straggling), and measure $\|r\|/\|q\|$ and the RMC/SMC figure
+of merit for a slab response. Only if that is favourable is a change to MC/DC's proton
+step worth proposing.
+\end{itemize}
+
+\section{MC/DC issues found}
+Searched upstream (\texttt{gh pr list}, mcdc-project/mcdc, all states: ``stopping
+power'', ``Highland'', ``multiple scattering'', ``radiation length'', ``collision
+tally'', ``condensed'', ``proton capture''; and the files of open PR \#589, whose only
+change to \texttt{condensed\_interactions.py} is how $\bar Z$ is read). None of the
+following is addressed by a merged or open PR found there.
+\begin{enumerate}
+\item Mixture stopping power summed without mass fractions,
+\texttt{mcdc/transport/physics/proton/condensed\_interactions.py:240--241} and
+\texttt{:36--37} (step limit). Workaround: \texttt{Material.add\_stopping\_power}.
+\item Straggling uses unweighted $\bar Z$, $\bar A$ over nuclides, \texttt{:252--253}.
+\item Polar deflection $|\theta_0 Z|$ (half-normal, $\langle\theta^2\rangle = \theta_0^2$)
+where a projected-width Gaussian gives $2\theta_0^2$, \texttt{:141}; Highland's
+$\log$ term applied per step, \texttt{:160}.
+\item Density from the atomic weight ratio as if in u (0.86\% low), \texttt{:41}, \texttt{:246}.
+\item Zero-density material: division by zero in
+\texttt{mcdc/object\_/material.py:428}; the material's own $X_0$ is overwritten there
+(\texttt{radiation\_length\_provided} is never read).
+\item Proton capture branch, \texttt{mcdc/transport/physics/proton/native.py:223--248}:
+the reaction is read after the loop over capture MTs (only the last MT can be chosen),
+and after \texttt{capture} there is no \texttt{return}, so the dead proton falls through
+to the inelastic block (\texttt{:249--250}) and can also undergo an inelastic reaction
+(secondaries and deposition counted twice). Effect on these tallies not measured.
+\item The track-length \texttt{"collision"} score always evaluates
+\texttt{NEUTRON\_REACTION\_TOTAL} (\texttt{mcdc/transport/tally/score.py:406}), which the
+photon and proton \texttt{macro\_xs} do not recognize (both return 0); the gate computes
+nuclear collisions per source from flux tallies instead.
+\end{enumerate}
+
+\end{document}

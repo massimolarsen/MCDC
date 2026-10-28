@@ -321,3 +321,136 @@ def once_collided_tally(name, E0, edges, N_power=14, R=16, seed=7, library=None)
         estimates.append(estimate(points))
     estimates = np.array(estimates)
     return estimates.mean(axis=0), estimates.std(axis=0, ddof=1) / math.sqrt(R)
+
+
+# ======================================================================================
+# Straight-ahead CSDA proton trial (writeups/proton/proton_gate.tex, Sec. "Trial")
+# ======================================================================================
+
+PROTON_CUTOFF = 2.5e5  # eV, MC/DC's PROTON_CUTOFF_ENERGY
+AVOGADRO_MCDC = 6.022e23  # as in condensed_interactions.calculate_total_stopping_power
+PROTON_REACTIONS = ("elastic_scattering", "inelastic_scattering", "capture")
+
+
+def _proton_nuclide_xs(path, reactions):
+    """(grid [eV], micro xs [b], awr) of a proton nuclide summed over `reactions`."""
+    with h5py.File(path, "r") as f:
+        awr = float(f["atomic_weight_ratio"][()])
+        if "proton_reactions" not in f:
+            # Stopping power only (e.g. H-1): MC/DC zeroes the nuclear xs
+            return np.array([0.0, 1.0e12]), np.zeros(2), awr
+        grid = f["proton_reactions/xs_energy_grid"][()] * 1.0e6
+        xs = np.zeros_like(grid)
+        for name in reactions:
+            for MT in [k for k in f[f"proton_reactions/{name}"] if k.startswith("MT")]:
+                data = f[f"proton_reactions/{name}/{MT}/xs"]
+                xs[data.attrs["offset"]:] += data[()]
+        awr = float(f["atomic_weight_ratio"][()])
+    return grid, xs, awr
+
+
+def proton_tables(E_max, library=None, N=6000):
+    """
+    Per material (MATERIAL_NAMES order) on a log grid E [eV] from the cutoff to E_max:
+    residual range R(E) = int dE / (rho S) [cm] and the removal integrals
+    G_x(E) = int Sigma_x / (rho S) dE for x = total nuclear and non-elastic. rho is
+    MC/DC's nuclide-density sum (awr / 6.022e23) and S/rho the material table that
+    Material.add_stopping_power loads (linear in MeV, clamped).
+    """
+    from model import NUCLIDES
+
+    library = library or os.environ["MCDC_LIB"]
+    E = np.geomspace(PROTON_CUTOFF, E_max, N)
+    R = np.zeros((len(MATERIAL_NAMES), N))
+    G_total = np.zeros_like(R)
+    G_nonelastic = np.zeros_like(R)
+    rho = np.zeros(len(MATERIAL_NAMES))
+    for m, name in enumerate(MATERIAL_NAMES):
+        with h5py.File(os.path.join(library, f"stopping_{name}.h5"), "r") as f:
+            table_E = f["stopping_power/energy"][()]
+            table_S = f["stopping_power/total_stopping_power"][()]
+        S = np.interp(E / 1.0e6, table_E, table_S) * 1.0e6  # eV cm^2/g
+        sigma_total = np.zeros(N)
+        sigma_nonelastic = np.zeros(N)
+        for nuclide, density in NUCLIDES[name].items():
+            path = os.path.join(library, f"{nuclide}-0.0K.h5")
+            grid, xs, awr = _proton_nuclide_xs(path, PROTON_REACTIONS)
+            _, xs_ne, _ = _proton_nuclide_xs(path, ("inelastic_scattering", "capture"))
+            rho[m] += density * 1.0e24 * awr / AVOGADRO_MCDC
+            sigma_total += density * np.interp(E, grid, xs)
+            sigma_nonelastic += density * np.interp(E, grid, xs_ne)
+        loss = rho[m] * S  # eV/cm
+        dE = np.diff(E)
+        R[m, 1:] = np.cumsum(0.5 * (1.0 / loss[1:] + 1.0 / loss[:-1]) * dE)
+        g = sigma_total / loss
+        G_total[m, 1:] = np.cumsum(0.5 * (g[1:] + g[:-1]) * dE)
+        g = sigma_nonelastic / loss
+        G_nonelastic[m, 1:] = np.cumsum(0.5 * (g[1:] + g[:-1]) * dE)
+    return E, R, G_total, G_nonelastic, rho
+
+
+@njit(cache=True)
+def _csda(points, lo, hi, boxes, box_material, E0, E, R, G_total, G_nonelastic,
+          edges, out):
+    """
+    Sum over points of the straight-ahead CSDA trial per energy bin, for removal
+    by the total nuclear xs (out[0]), the non-elastic xs (out[1]) and none (out[2]).
+    """
+    N_box = boxes.shape[0]
+    entry = np.empty(N_box)
+    chord = np.empty(N_box)
+    x = np.empty(3)
+    for n in range(points.shape[0]):
+        for a in range(3):
+            x[a] = lo[a] + points[n, a] * (hi[a] - lo[a])
+        omega = _uniform_direction(points[n, 3], points[n, 4])
+        segments(x, -omega, boxes, entry, chord)
+        # Forward from the boundary: boxes in decreasing distance behind x
+        order = np.argsort(-entry)
+        energy = E0
+        removal_total = 0.0
+        removal_nonelastic = 0.0
+        alive = True
+        for i in range(N_box):
+            b = order[i]
+            if chord[b] <= 0.0:
+                continue
+            m = box_material[b]
+            r_in = np.interp(energy, E, R[m])
+            r_out = r_in - chord[b]
+            if r_out <= 0.0:
+                alive = False
+                break
+            energy_out = np.interp(r_out, R[m], E)
+            removal_total += (np.interp(energy, E, G_total[m])
+                              - np.interp(energy_out, E, G_total[m]))
+            removal_nonelastic += (np.interp(energy, E, G_nonelastic[m])
+                                   - np.interp(energy_out, E, G_nonelastic[m]))
+            energy = energy_out
+        if not alive:
+            continue
+        k = np.searchsorted(edges, energy) - 1
+        if 0 <= k < out.shape[1]:
+            out[0, k] += math.exp(-removal_total)
+            out[1, k] += math.exp(-removal_nonelastic)
+            out[2, k] += 1.0
+
+
+def csda_tally(name, E0, edges, tables, N_power=14, R_scramble=16, seed=11):
+    """
+    Straight-ahead CSDA track-length tally int_V phi dV per source proton in component
+    `name`, binned in `edges`; rows: total-nuclear removal, non-elastic removal, none.
+    Returns (mean, standard error) over R_scramble scrambles.
+    """
+    E, R, G_total, G_nonelastic, _ = tables
+    lo, hi = sv_bounds(name)
+    scale = 4.0 * volume(component(name)[2]) / OUTER_AREA
+    estimates = []
+    for r in range(R_scramble):
+        points = qmc.Sobol(5, scramble=True, seed=seed + r).random_base2(N_power)
+        out = np.zeros((3, len(edges) - 1))
+        _csda(points, lo, hi, BOXES, BOX_MATERIAL, E0, E, R, G_total, G_nonelastic,
+              np.asarray(edges, dtype=float), out)
+        estimates.append(scale * out / points.shape[0])
+    estimates = np.array(estimates)
+    return estimates.mean(axis=0), estimates.std(axis=0, ddof=1) / math.sqrt(R_scramble)
