@@ -113,10 +113,76 @@ scrambled Sobol sampling of $(z, \ln E, \mu)$ (\texttt{floor.py}); and inside RM
 (\texttt{rmc\_slab.py}). With $M$ the collisions per incident photon (uncollided plus
 in-window collided), $\varepsilon = \|r\|_1/M$ is comparable with the 0D values.
 
-\section{Checks}\label{sec:checks}
-\emph{(results)}
+\section{Energy and space bases}
+The emission density is generalized to
+$\tilde Q = \sum c_{gakbl} P_a(x_g(E))P_b(\xi_k(z))P_l(\mu)$, $a < A$, $b < B \le 3$, with one bin
+edge on the Compton edge $E_0/(1+2E_0/m_ec^2)$ (\texttt{--align 1}; the 0D study,
+\texttt{photon\_energy\_bases.tex}, found quadratic kink-aligned bins cut the energy
+residual about 400-fold). Along a characteristic $z' = z - \mu s$ the source in cell $k$ is
+a polynomial in $s$, so
+\begin{equation}
+\int_{s_a}^{s_b}\tilde Q\,e^{-\sigma s}\,\dd s = e^{-\sigma s_a}\sum_{n\le2}\gamma_n J_n(s_b-s_a),\qquad
+J_n(D)=\int_0^D t^n e^{-\sigma t}\dd t,
+\end{equation}
+by the recurrence $J_n = (nJ_{n-1} - D^ne^{-\sigma D})/\sigma$ for $\sigma D > 0.5$ and its series
+otherwise. Against adaptive quadrature this is exact to $7\times10^{-15}$ (six cases, both
+signs of $\mu$, $\sigma D$ from $10^{-4}$ to 30).
+
+\paragraph{Update without the fine-grid trial.} The fine-grid projection of the trial
+destroys its in-bin shape, so the update uses the exact identity
+\begin{equation}
+\Pi K'(\tilde\psi+\tilde\varepsilon) = \tilde Q + \Pi r + \Pi K'\tilde\varepsilon ,
+\end{equation}
+with $\Pi r$ by tensor Gauss--Legendre quadrature of the pointwise residual over each
+cell and bin ($\mu$ split at 0) and only the small correction projected from the fine
+tallies (with the exact average of $P_b$ over each fine $z$ bin).
 
 \section{Results}\label{sec:results}
-\emph{(results)}
+12\,cm Al slab, $E_0 = 1$\,MeV, $M = 5.21$; RMC with $2\cdot10^4$ residual photons per
+iteration, 6 iterations, 10 passes, 20 energy bins; SMC reference $10^6$ histories.
+SMC cost measured uncontended on the same model: 0.11\,ms per history (21.9\,s for
+$2\cdot10^5$ after 49\,s compilation). FOM uses the transmitted collided current and the
+rms over the 40 cells of the collided flux; RMC CPU time includes residual evaluation
+(2 threads, counted twice), transport and update.
+\begin{center}
+\begin{tabular}{lccccc}
+\toprule
+trial (cells, $\mu$, energy, space) & $\varepsilon M$ & FOM tr & FOM $z$ & CPU (s) & update (s)\\
+\midrule
+10, P3, flat, flat (reference-projected) & 0.416 & -- & -- & -- & -- \\
+10, P3, flat, flat (RMC) & 0.428 & -- & -- & -- & -- \\
+10, P3, quad, flat & 0.231 & 3.1 & 2.5 & 76 & 17 \\
+10, P7, quad, flat & 0.207 & -- & -- & 93 & 22 \\
+40, P3, quad, flat & 0.104 & 14 & 3.4 & 261 & 161 \\
+40, P7, quad, flat & 0.065 & 11 & 9.8 & 300 & 188 \\
+10, P3, quad, quad & 0.075 & 9.8 & 3.9 & 289 & 133 \\
+10, P7, quad, quad & 0.022 & 33 & 44 & 275 & 123 \\
+20, P7, quad, quad & 0.022 & 44 & 15 & 747 & 476 \\
+\bottomrule
+\end{tabular}
+\end{center}
+All runs agree with SMC: rms $z$ 0.67--0.89 over cells, the transmitted current within
+$|z| \le 1.73$. The RMC floor of the flat trial matches the reference-projected floor
+(0.428 vs 0.416), a cross-check of the two floor measurements.
+
+60\,cm slab ($M = 7.61$), 10 cells, P7, quadratic energy and space: floor $\varepsilon M = 0.061$
+($\varepsilon = 0.8\%$), reached after 4--5 iterations, against 0.37 for the best flat-space trial
+(40 cells, P7, 60 flat energy bins, reference-projected). Its SMC reference has no
+response tallies, so no FOM was measured.
+
+\section{Conclusions}
+\begin{itemize}
+\item Each representation lever is needed and each works: quadratic kink-aligned energy
+bins, quadratic-in-$z$ emission densities, and P7 in angle together take the floor from
+$\varepsilon M = 0.43$ to $0.022$ at 10 cells (12\,cm) and to 0.061 at 60\,cm.
+\item The trial's own cost now limits the gain: transport is about 31\,s of 275\,s; the
+pointwise residual (about 60\,s on 2 threads) and the deterministic $\Pi r$ (about 120\,s)
+dominate. Without the update cost the best case would be about 60--80$\times$; the
+$0.35/(\varepsilon M)^2$ rule predicts about 700$\times$.
+\item For 3D: the same representation (quadratic space per cell, quadratic energy, a
+low-order angular expansion) is required, and the residual evaluation becomes ray tracing
+through cells for every sample and quadrature node. The decisive 3D question is
+therefore the cost of evaluating $K\tilde\psi$, not the floor.
+\end{itemize}
 
 \end{document}
