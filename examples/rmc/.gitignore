@@ -10,3 +10,5 @@ logs/
 space/*/results/*.h5
 space/*/results/*.log
 space/proton/lib/
+photon_slab/results/*.h5
+photon_rmc/results/*.log

@@ -1,0 +1,122 @@
+\documentclass[11pt]{article}
+\input{../preamble}
+\title{Streaming-exact RMC for continuous-energy photons in a slab:\\angle, space and optical thickness}
+\date{}
+\begin{document}
+\maketitle
+
+\section{Question}
+The 0D photon test (\texttt{photon\_rmc\_0d.tex}) showed that iterative RMC with flat energy
+bins stalls at a residual $\varepsilon M$ with $\varepsilon \approx 0.02$--$0.06$ per collision and
+$M \approx 10$--$14$ collisions per photon. A 3D method adds spatial and angular
+representation error. This note measures, in a slab, how much angle and space add to
+$\varepsilon$ for MC/DC's forward-peaked Klein--Nishina scattering when the trial is the
+streaming-exact (SX) one, our best 3D trial (\texttt{cartesian\_3d/streaming\_source.tex},
+\texttt{c5g7/multigroup\_streaming\_source.tex}), and how that scales with optical thickness.
+Code: \texttt{examples/rmc/photon\_slab/}.
+
+\section{Problem}
+Al ($N = 0.060261$\,b$^{-1}$cm$^{-1}$) on $z\in[0,T]$, reflective lateral faces (1\,cm$^2$),
+vacuum at $z = 0$ and $z = T$; an isotropic (white) incident flux of $E_0 = 1$\,MeV photons
+on $z = 0$ with unit current per unit area. This is the shielding configuration
+(external radiation on a wall) rather than a volume source, and it keeps the
+incident-face boundary layer that a 3D shield has. With $\psi$ the azimuth-integrated
+angular flux and $\mu = \bm\Omega\cdot\hat{\mathbf z}$, the incident flux is
+$\psi(0,E,\mu) = 2\delta(E-E_0)$ for $\mu > 0$. Thicknesses $T = 0.6$, 12 and 60\,cm are
+0.1, 2 and 10 mean free paths at $E_0$ ($\Sigma_t = 0.1658$\,cm$^{-1}$). At 1\,MeV there is no
+pair production; energies are restricted to the window $[E_{\min}, E_0]$,
+$E_{\min} = 30$\,keV (no up-scatter, so photons leaving it never return).
+
+\section{Operator sampled by MC/DC}
+In a slab,
+\begin{equation}
+\mu\,\partial_z\psi + \Sigma'(E)\psi = K'\psi,\qquad
+\Sigma' = \Sigma_{\rm inc} + \Sigma_{\rm pe} + \Sigma_{\rm pp} + \Sigma_{\rm coh}(1 - P_f),
+\end{equation}
+with $K'$ the Compton kernel and the accepted part of the coherent kernel.
+\paragraph{Compton.} The Klein--Nishina energy density $p(E\mid E')$ of
+\texttt{photon\_rmc\_0d.tex} with the deterministic cosine
+$\mu_0(E,E') = 1 - (E'/E - 1)\,m_ec^2/E'$. Integrated over both azimuths,
+\begin{equation}
+(K^{\rm inc}\psi)(E,\mu) = \int\!\dd E'\,\Sigma_{\rm inc}(E')\,p(E\mid E')\;
+\frac1\pi\int_0^\pi \psi\big(E',\ \mu\mu_0 + \sqrt{1-\mu^2}\sqrt{1-\mu_0^2}\cos\theta\big)\dd\theta ,
+\label{eq:kinc}
+\end{equation}
+which is the delta-law azimuthal kernel $1/(\pi\sqrt{1-\mu^2-\mu'^2-\mu_0^2+2\mu\mu'\mu_0})$ of
+\texttt{kernels/} after the substitution $\mu' = \mu\mu_0 + s s_0\cos\theta$, which removes its
+inverse-square-root singularities. The $\theta$ integral is split where $\mu'$ changes sign.
+\paragraph{Coherent.} MC/DC proposes $\mu$ uniformly and accepts with
+$w(\mu) = (F(q)/F(0))^2(1+\mu^2)/2$, $q = 2k\sqrt{(1-\mu)/2}$, $k = E/hc$, at most
+$N = 1000$ times, then falls back to $\mu = 1$. With $a(E) = \frac12\int w\,\dd\mu$ the
+fallback probability is $P_f = (1-a)^{N}$; the forward fallback is a null event and is
+removed from both sides exactly, leaving the accepted kernel
+$\Sigma_{\rm coh}(1-P_f)\,w(\mu_0)/(2a)$ at unchanged energy. $a$, $P_f$ and 24 Gauss quantiles of
+the accepted cosine are tabulated on 3000 log-spaced energies by integrating the
+linearly interpolated form factor exactly in $q$ ($\dd\mu = -q\,\dd q/k^2$). In Al,
+$\Sigma_{\rm coh}/\Sigma_t$ is 7.8\% at 100\,keV, 1.5\% at 300\,keV and 0.2\% at 1\,MeV, and the
+deflections are real at these energies, so the coherent law cannot be dropped in a slab
+as it could in 0D.
+\paragraph{Photoelectric.} Absorption; the Al fluorescence line (1.5\,keV) is below the window.
+
+\section{SX trial}
+The unknown is the emission density
+\begin{equation}
+\tilde Q(z,E,\mu) = \sum_{l=0}^{L} a_{gkl}\,P_l(\mu),\qquad z\in\text{cell }k,\ E\in\text{bin }g,
+\end{equation}
+on $K$ uniform cells, $G$ flat logarithmic energy bins and Legendre order $L$. The trial is
+\begin{equation}
+\tilde\psi = \psi_0 + T^{-1}\tilde Q,\qquad T = \mu\,\partial_z + \Sigma'(E),
+\end{equation}
+with the exact uncollided flux $\psi_0(z,\mu) = 2e^{-\Sigma_0 z/\mu}\delta(E-E_0)$ ($\mu>0$) and
+$T^{-1}\tilde Q$ in closed form for vacuum inflow: for $\mu > 0$ a cell $[z_k, z_{k+1}]$ upstream
+of $z$ contributes $(\tilde Q_k/\Sigma')\big(e^{-\Sigma'(z-z_{k+1})/\mu} - e^{-\Sigma'(z-z_k)/\mu}\big)$ and
+the cell containing $z$ contributes $(\tilde Q_k/\Sigma')(1 - e^{-\Sigma'(z-z_k)/\mu})$; $\mu < 0$ is
+the mirror image. Since $T\tilde\psi = q + \tilde Q$ exactly, the residual has no streaming or
+face term:
+\begin{equation}
+r = q - (T - K')\tilde\psi = K'\tilde\psi - \tilde Q .
+\end{equation}
+$K'\tilde\psi$ is evaluated pointwise by \eqref{eq:kinc} (6 Gauss points per energy segment,
+$2\times12$ in $\theta$) plus the coherent term (24 quantiles $\times\,2\times12$ in $\theta$), so the
+residual is exact up to quadrature (Sec.~\ref{sec:checks}). Coherent emission of the
+uncollided line is a delta at $E_0$, outside the continuum trial; it is part of $r$ and is
+sampled at $E = E_0$.
+
+\section{Projection and update}
+By the Legendre addition theorem, $\mathbb E[P_l(\mu)\mid\mu',\mu_0] = P_l(\mu')P_l(\mu_0)$, so the
+moments of the emission density are track-length functionals of the flux:
+\begin{equation}
+\int_k\!\int_g\!\int P_l(\mu)\,(K'\psi)\,\dd\mu\,\dd E\,\dd z
+= \int_k\!\int\!\int \psi(z,E',\mu')\,W_{gl}(E')\,P_l(\mu')\,\dd\mu'\,\dd E'\,\dd z,
+\end{equation}
+\begin{equation}
+W_{gl}(E') = \Sigma_{\rm inc}(E')\int_g p(E\mid E')P_l(\mu_0(E,E'))\,\dd E
++ \mathbb 1_g(E')\,\Sigma_{\rm coh}(1-P_f)(E')\,\mathbb E_{\rm acc}[P_l(\mu_0)] .
+\end{equation}
+They are evaluated from flux integrals on a fine grid (40 cells, 60 energy bins, 32
+cosine bins) with $W$ averaged over each fine energy bin and $P_l$ over each cosine bin;
+the uncollided part is integrated exactly. Then $a_{gkl} = \frac{2l+1}{2}M_{gkl}/(h_k\Delta E_g)$.
+An RMC iteration transports the sampled residual with MC/DC, tallies the correction
+$\tilde\varepsilon$ on the fine grid and sets
+\begin{equation}
+\tilde Q \leftarrow \Pi K'(\tilde\psi + \tilde\varepsilon),
+\end{equation}
+the projection of the emission density of the corrected flux; its fixed point in
+expectation is $\Pi K'\psi$, the projected true emission density. The update uses
+fine-bin averages, which only affects how close $\tilde Q$ gets to $\Pi K'\psi$: the answer
+$\tilde\psi + \tilde\varepsilon$ of the correction passes is unbiased for any $\tilde Q$.
+
+\paragraph{Floor.} The variance of every iteration after the first is set by
+$\|r\|_1$ at $\tilde Q = \Pi K'\psi$, the residual of the projected solution. It is measured
+here in two ways: deterministically, with $\Pi K'\psi$ from a long SMC run and $\|r\|_1$ by
+scrambled Sobol sampling of $(z, \ln E, \mu)$ (\texttt{floor.py}); and inside RMC iterations
+(\texttt{rmc\_slab.py}). With $M$ the collisions per incident photon (uncollided plus
+in-window collided), $\varepsilon = \|r\|_1/M$ is comparable with the 0D values.
+
+\section{Checks}\label{sec:checks}
+\emph{(results)}
+
+\section{Results}\label{sec:results}
+\emph{(results)}
+
+\end{document}
