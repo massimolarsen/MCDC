@@ -5,3 +5,8 @@ data/
 *.log
 logs/
 *-tmp.h5
+
+# Space (CubeSat) investigations: run outputs and the generated proton library
+space/*/results/*.h5
+space/*/results/*.log
+space/proton/lib/
