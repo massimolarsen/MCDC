@@ -86,11 +86,13 @@ def component(name):
     return next(c for c in COMPONENTS if c[0] == name)
 
 
-def build(particle, energy, energy_grid, N_particle, temperature=None, output="output"):
+def build(particle, energy, energy_grid, N_particle, temperature=None, output="output",
+          sv_totals_only=False):
     """
     MC/DC simulation of the CubeSat with a `particle` source of `energy` (eV, or an
     [energy, pdf] table) on the six faces. Tallies: `<name>` track-length flux binned
-    in `energy_grid` for every component (volume-integrated, per source particle).
+    in `energy_grid` for every component (volume-integrated, per source particle), or
+    with `sv_totals_only` one energy-integrated `<sv>_total` per SV.
     Photons use element compositions; protons and neutrons use nuclides at
     `temperature` [K].
     """
@@ -149,14 +151,19 @@ def build(particle, energy, energy_grid, N_particle, temperature=None, output="o
                 x=bounds[0], y=bounds[1], z=bounds[2], white_direction=direction,
                 energy=energy, particle_type=particle, probability=1.0 / 6.0))
 
-    tallies = [mcdc.Tally(name=name, cell=cell, scores=["flux"], particle_type=particle,
-                          energy=energy_grid) for name, cell in cells.items()]
-    # Two-bin SV tallies [E_grid_0, E_grid_-2), [E_grid_-2, E_grid_-1]: the standard
-    # error of each part directly (bins of one history are correlated)
-    tallies += [mcdc.Tally(name=f"{name}_split", cell=cells[name], scores=["flux"],
-                           particle_type=particle,
-                           energy=[energy_grid[0], energy_grid[-2], energy_grid[-1]])
-                for name in SENSITIVE]
+    if sv_totals_only:
+        tallies = [mcdc.Tally(name=f"{name}_total", cell=cells[name], scores=["flux"],
+                              particle_type=particle) for name in SENSITIVE]
+    else:
+        tallies = [mcdc.Tally(name=name, cell=cell, scores=["flux"],
+                              particle_type=particle, energy=energy_grid)
+                   for name, cell in cells.items()]
+        # Two-bin SV tallies [E_grid_0, E_grid_-2), [E_grid_-2, E_grid_-1]: the
+        # standard error of each part directly (bins of one history are correlated)
+        tallies += [mcdc.Tally(name=f"{name}_split", cell=cells[name], scores=["flux"],
+                               particle_type=particle,
+                               energy=[energy_grid[0], energy_grid[-2], energy_grid[-1]])
+                    for name in SENSITIVE]
 
     simulation = mcdc.Simulation(output)
     simulation.set_model(list(cells.values()) + [void_cell])

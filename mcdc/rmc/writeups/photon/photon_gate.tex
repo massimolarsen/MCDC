@@ -1,0 +1,355 @@
+\documentclass[11pt]{article}
+\input{../preamble}
+\title{Continuous-energy photon RMC for a CubeSat: operator, trials and the go/no-go gate}
+\date{}
+\begin{document}
+\maketitle
+
+\section{Purpose and scope}
+This note asks whether continuous-energy (CE) Residual Monte Carlo can beat standard
+Monte Carlo (SMC) for photon transport in the 1U CubeSat of
+\texttt{examples/200MeV\_Cubesat\_with\_data} (branch \texttt{example/200MeV-cubesat}),
+before any RMC transport code is written. It records
+(i)~the transport operator that MC/DC's photon physics actually samples, which an RMC
+residual must reproduce exactly;
+(ii)~two deterministic trials (uncollided, and uncollided plus once collided) and their
+estimators;
+(iii)~the measurements that decide whether the method is worth building.
+Scripts: \texttt{examples/rmc/space/} (\texttt{model.py}, \texttt{raytrace.py},
+\texttt{photon/}). Results are in Sec.~\ref{sec:results}.
+
+\section{The problem MC/DC solves}
+\subsection{Geometry and source}
+The model is 40 disjoint axis-aligned boxes (rails, shear panels, solar panels,
+antenna, four boards and four sensitive volumes, SVs) inside the vacuum cube
+$\mathcal C = [-2.5, 12.5]^3$\,cm, of surface area $A = 6 \cdot 15^2 = 1350$\,cm$^2$;
+the rest is void. Each of the six faces carries an inward white source with
+probability $1/6$: positions uniform on the face (density $1/225$\,cm$^{-2}$) and
+directions with density $|\bm\Omega\cdot\mathbf n|/\pi$. The incident partial current is
+$1/A$ per source particle on every face, so the incident angular flux is uniform and
+isotropic,
+\begin{equation}
+\psi(\mathbf x, E, \bm\Omega) = \psi_b\,\delta(E - E_0), \qquad
+\psi_b = \frac{1}{\pi A}, \qquad \mathbf x \in \partial\mathcal C,\ \bm\Omega\cdot\mathbf n < 0 .
+\label{eq:source}
+\end{equation}
+In an empty cube this gives $\phi = 4\pi\psi_b = 4/A$ everywhere, and a track-length tally
+over a volume $V$ scores $\int_V \phi\,\dd V = 4V/A$ per source particle (Cauchy's
+mean-chord relation).
+
+\subsection{Transport operator}
+With $\Sigma_t(\mathbf x,E) = \sum_e N_e(\mathbf x)\,\sigma_{t,e}(E)$ over the elements
+of the material,
+\begin{equation}
+L\psi \equiv \bm\Omega\cdot\nabla\psi + \Sigma_t\psi - K\psi = 0, \qquad
+K\psi = \sum_e N_e\big(K^{\rm coh}_e + K^{\rm inc}_e + K^{\rm pe}_e + K^{\rm pp}_e\big)\psi,
+\end{equation}
+with the boundary condition \eqref{eq:source}. MC/DC sums the cross sections of every
+\texttt{MTnnn} group of a reaction and interpolates linearly in energy (EPDL, INT=2),
+taking the upper value at a repeated edge
+(\texttt{mcdc/transport/physics/photon/native.py}, \texttt{interpolate\_xs}).
+The four kernels are those of the samplers in the same file. An RMC residual
+$r = q - L\tilde\psi$ is unbiased only if $K$ is the density these samplers draw from,
+so each is stated as the sampler implements it, not as the underlying physics.
+
+\paragraph{Incoherent (Compton).} The tabulated incoherent cross section (which includes
+binding through the scattering function) sets the rate, but the outgoing state is
+drawn from the free-electron Klein--Nishina density by Kahn's method. With
+$\kappa = E/m_ec^2$ and $\varepsilon = E'/E \in [1/(1+2\kappa), 1]$,
+\begin{equation}
+p(\varepsilon \mid E) = \frac{1}{C(\kappa)}\Big(\frac1\varepsilon + \varepsilon - \sin^2\theta\Big),
+\qquad \mu_0 = 1 - \frac{1/\varepsilon - 1}{\kappa},
+\label{eq:kn}
+\end{equation}
+since Kahn's envelope $\propto (1/\varepsilon + \varepsilon)$ times the acceptance
+$1 - \varepsilon\sin^2\theta/(1+\varepsilon^2)$ is $1/\varepsilon + \varepsilon - \sin^2\theta$.
+The angle is a deterministic function of $\varepsilon$, so per steradian and per unit
+outgoing energy
+\begin{equation}
+f^{\rm inc}(E', \bm\Omega'\!\cdot\!\bm\Omega \mid E) = \frac{p(\varepsilon\mid E)\,\kappa\varepsilon^2}{2\pi}\,
+\delta\big(E' - E\varepsilon(\mu_0)\big), \qquad \frac{\dd\varepsilon}{\dd\mu_0} = \kappa\varepsilon^2 .
+\end{equation}
+This is the structure of a two-body (delta) law in the neutron note
+\texttt{kernels/}: the azimuthal kernel and analytic bin probabilities there apply unchanged.
+
+\paragraph{Coherent (Rayleigh).} Energy is unchanged. A cosine is proposed uniformly on
+$[-1,1]$ and accepted with $w(\mu) = (F(q)/Z)^2(1+\mu^2)/2$,
+$q = 2k\sqrt{(1-\mu)/2}$, $k = E/hc$, for at most $N_{\max} = 1000$ attempts; then
+$\mu = 1$. With acceptance $a(E) = \tfrac12\int_{-1}^1 w\,\dd\mu$ the sampled density is
+\begin{equation}
+f^{\rm coh}(\mu\mid E) = \big(1-(1-a)^{N_{\max}}\big)\frac{w(\mu)}{2a} + (1-a)^{N_{\max}}\,\delta(1-\mu).
+\end{equation}
+At MeV energies $F(q)$ is negligible except within $1-\mu \lesssim 2(q_c/2k)^2$
+($q_c$ a few \AA$^{-1}$, $2k = 1613$\,\AA$^{-1}$ at 10\,MeV), so $a \sim 10^{-6}$ and
+$(1-a)^{1000} \approx 1$: coherent collisions are forward, energy-preserving null events.
+
+\paragraph{Photoelectric.} The photon is absorbed. A subshell is chosen by its partial
+cross section and relaxes radiatively with the tabulated transition probabilities: at
+most two isotropic line photons (the primary line and one cascade). The emission is a
+sum of delta functions in energy at the line energies with isotropic angle.
+
+\paragraph{Pair production.} Two isotropic $m_ec^2 = 511$\,keV photons, back to back.
+The pair is correlated, but the expected emission density, which is all that enters the
+linear equation, is $2\,\delta(E' - m_ec^2)/(4\pi)$.
+
+\noindent Electrons are not transported: charged products deposit locally. That changes
+energy deposition, not the photon flux studied here.
+
+\section{Neumann decomposition and the trials}
+Write $\psi = \psi_0 + \psi_1 + \psi_{2+}$ by number of collisions. The uncollided flux
+is exact by ray tracing,
+\begin{equation}
+\psi_0(\mathbf x, \bm\Omega) = \psi_b \exp\!\big(-\tau_{E_0}(\mathbf x, -\bm\Omega)\big),
+\qquad \tau_E(\mathbf x, \mathbf u) = \int_0^{s_b}\Sigma_t(\mathbf x + s\mathbf u, E)\,\dd s,
+\end{equation}
+because the geometry is a set of disjoint boxes: $\tau$ is a sum of slab chords times
+$\Sigma_t$, without a cell search (\texttt{raytrace.py}, \texttt{segments}).
+The once-collided flux is
+\begin{equation}
+\psi_1(\mathbf x, E, \bm\Omega) = \int_0^{s_b}\!\dd s\;
+e^{-\tau_E(\mathbf x, -\bm\Omega;\, s)}\, q_1(\mathbf x - s\bm\Omega, E, \bm\Omega),
+\qquad q_1 = K\psi_0 ,
+\label{eq:psi1}
+\end{equation}
+with $\tau_E(\cdot;s)$ the optical depth over the first $s$ of the backward ray.
+
+\paragraph{Trials and residuals.} For a trial $\tilde\psi$ the residual is
+$r = -L\tilde\psi$ with the boundary mismatch added, and RMC estimates $\psi-\tilde\psi$
+by transporting $r$ with MC/DC unchanged. For the two trials considered,
+\begin{align}
+\tilde\psi = \psi_0: &\quad r = K\psi_0 = q_1 && \text{(the first-collision source)},\\
+\tilde\psi = \psi_0 + \psi_1: &\quad r = K\psi_1 = q_2 && \text{(the second-collision source)}.
+\end{align}
+The first is the classical first-collision-source (FCS) hybrid, not new; it is the
+control any RMC trial has to beat. The second is the natural CE trial for photons: all
+four kernels are closed-form or tabulated in one variable, so $K\psi_1$ is evaluable
+pointwise, which the neutron laws required inverted kernels for. Evaluating $\psi_1$ at
+a residual sample point is itself the integral \eqref{eq:psi1}; an unbiased randomized
+inner estimate (as in \texttt{cartesian\_3d/streaming\_source.tex}) keeps the residual
+weight unbiased.
+
+\paragraph{What decides the gain.} For a response $R = \int_V\int\psi$ the Monte Carlo part
+of each scheme estimates only what its trial misses: $R - R_0 = R_{1} + R_{2+}$ for FCS
+and $R_{2+}$ for the once-collided trial. With $f_n = R_n/R$, a target relative error
+$e$ on $R$ needs relative error $e/(f_1 + f_{2+})$ on the FCS correction and
+$e/f_{2+}$ on the RMC correction. If the per-history relative variances of the two
+corrections are comparable (an assumption, to be measured if the gate passes), the
+history ratio is about $\big((f_1 + f_{2+})/f_{2+}\big)^2$, against the cost of
+evaluating $\psi_1$ (deterministic baseline plus inner estimates). Two quantities measured
+here decide it: the collided fraction $f_c = f_1 + f_{2+}$ from SMC, and the share
+$R_1/(R - R_0)$ captured by the once-collided trial.
+
+\section{Estimators of $R_0$ and $R_1$}
+Both use randomized quasi-Monte Carlo: $R$ independently scrambled Sobol sets
+(\texttt{scipy.stats.qmc}); the reported error is the standard error over scrambles.
+\paragraph{Uncollided.} With $\mathbf x$ uniform in the SV and $\bm\Omega$ uniform on the
+sphere,
+\begin{equation}
+R_0 = \frac{4V}{A}\,\mathbb E\big[e^{-\tau_{E_0}(\mathbf x, -\bm\Omega)}\big].
+\end{equation}
+\paragraph{Once collided.} Eight dimensions: $\mathbf x$ (3), $\bm\Omega$ (2), the
+collision distance (1) and the incident direction (2). The distance $s$ is uniform over
+the material length $\ell(\mathbf x,\bm\Omega)$ of the backward ray (void segments have
+$q_1 = 0$), so $\int_0^{s_b}\dd s\,g = \ell\,\mathbb E[g]$. At
+$\mathbf x' = \mathbf x - s\bm\Omega$ in material $m$, three terms are scored:
+\begin{itemize}
+\item incoherent: $\mu_0$ from \eqref{eq:kn} by inverse CDF (tabulated on $2\cdot10^5$
+points of $\varepsilon$), $\bm\Omega'$ at cosine $\mu_0$ about $\bm\Omega$ and uniform
+azimuth, energy $E_0\varepsilon$, weight
+$\ell\,\Sigma^{\rm inc}_m(E_0)\,e^{-\tau_{E_0}(\mathbf x', -\bm\Omega')}\,e^{-\tau_{E}(\mathbf x,-\bm\Omega; s)}$;
+\item pair: $\bm\Omega'$ uniform, energy $m_ec^2$, weight
+$2\ell\,\Sigma^{\rm pp}_m(E_0)\,e^{-\tau_{E_0}(\mathbf x', -\bm\Omega')}\,e^{-\tau_{m_ec^2}(\mathbf x,-\bm\Omega; s)}$;
+\item coherent (forward): energy $E_0$, weight
+$\ell\,\Sigma^{\rm coh}_m(E_0)\,e^{-\tau_{E_0}(\mathbf x', -\bm\Omega)}\,e^{-\tau_{E_0}(\mathbf x,-\bm\Omega; s)}$;
+\end{itemize}
+each multiplied by $4\pi V\psi_b = 4V/A$ and binned by energy.
+Photoelectric fluorescence is omitted: at $E_0 = 10$\,MeV the photoelectric cross section
+is negligible against Compton and pair production, and the lines lie below 10\,keV.
+$\Sigma_t$ of the scattered photon is interpolated in $\log E$ on 4000 points
+(relative interpolation error far below the statistical errors).
+
+\section{Results}\label{sec:results}
+All runs use $E_0 = 10$\,MeV, the photon data of \texttt{hdf5lib-electrons} (EPDL layout,
+read by MC/DC's dev loader without change) and MC/DC at commit \texttt{935aaae0}
+(upstream dev \texttt{bb4eae20} merged into the RMC branch).
+
+\paragraph{G1 (loading).} $10^3$ histories in Python mode: all ten elements load and
+every SV tally is nonzero except the smallest (comms), as expected at that count.
+
+\paragraph{G2 (SMC regime).} $10^6$ histories, four ranks, 5.9\,min wall
+(about 0.29\,ms of wall time per history once compilation is subtracted using a
+$10^5$ run). Collisions per source photon, from per-component flux tallies times
+$\Sigma_t$ at each bin centre: $M = 0.077$. Collided fractions of the SV tallies, from a
+two-bin tally (so the standard error is that of the collided part itself):
+\begin{center}
+\begin{tabular}{lcccc}
+\toprule
+SV & $f_c$ & $R_1/(R-R_0)$ & $R_0$ (ray trace) & $R_0$ (SMC top bin) \\
+\midrule
+obc   & $0.129 \pm 0.003$ & $0.83 \pm 0.02$ & $1.5588\times10^{-2}$ & $(1.544 \pm 0.014)\times10^{-2}$ \\
+eps   & $0.151 \pm 0.003$ & $0.78 \pm 0.02$ & $9.849\times10^{-3}$  & $(9.87 \pm 0.08)\times10^{-3}$ \\
+adcs  & $0.168 \pm 0.002$ & $0.74 \pm 0.01$ & $9.486\times10^{-2}$  & $(9.46 \pm 0.05)\times10^{-2}$ \\
+comms & $0.140 \pm 0.009$ & $0.70 \pm 0.06$ & $7.731\times10^{-4}$  & $(7.75 \pm 0.20)\times10^{-4}$ \\
+\bottomrule
+\end{tabular}
+\end{center}
+The SMC top bin contains coherently scattered photons at $E_0$; the ray-trace column
+adds the coherent once-collided term $R_1^{\rm coh}$. The errors of $R_1/(R-R_0)$ are the
+SMC errors; the RQMC errors are below $5\times10^{-4}$ relative.
+
+\paragraph{G3 (ray trace).} The uncollided estimate agrees with the SMC top bin in all
+four SVs, with $|z| \le 1.97$ at $10^5$ histories and $|z| \le 1.03$ at $10^6$, at a cost of
+0.2\,s per SV ($2^{14}\times16$ rays, relative standard error $2$--$5\times10^{-5}$).
+
+\paragraph{Once-collided trial.} 1.6\,s per SV ($2^{14}\times16$ points). By energy band,
+for the two largest SVs:
+\begin{center}
+\begin{tabular}{lcc}
+\toprule
+band (MeV) & $R_1/R_{\rm SMC}$ adcs & $R_1/R_{\rm SMC}$ obc \\
+\midrule
+0.1--0.45 & 0.175 & 0.217 \\
+0.45--0.6 (511\,keV line) & $0.979 \pm 0.019$ & $1.013 \pm 0.036$ \\
+0.6--2 & $0.838 \pm 0.026$ & $1.014 \pm 0.065$ \\
+2--8 & $0.943 \pm 0.026$ & $1.052 \pm 0.060$ \\
+\bottomrule
+\end{tabular}
+\end{center}
+Where once-collided photons dominate (the annihilation line and the forward Compton
+band) the trial agrees with SMC within about two standard deviations. The deficit
+is at 0.1--0.45\,MeV, below the single-scatter Compton edge
+$E_0/(1+2\kappa) = 0.25$\,MeV at backscatter (weak there) and in the range of
+511\,keV photons after one Compton scatter (0.17--0.51\,MeV). That is twice-collided
+flux, which the trial omits by construction, so the comparison supports both the
+estimator and the decomposition. The twice-or-more collided remainder that Monte
+Carlo must still estimate is $f_{2+} = f_c\,(1 - R_1/(R-R_0)) = 0.022$, $0.034$,
+$0.044$ and $0.042$ of the SV tallies (obc, eps, adcs, comms), against $f_c = 0.13$--$0.17$
+for the first-collision source.
+
+\paragraph{Measured efficiency.} See Sec.~\ref{sec:fom}.
+
+\section{Measured efficiency of SMC, FCS and the once-collided trial}\label{sec:fom}
+\subsection{Estimators}
+All three run in one compiled MC/DC program (\texttt{photon/fom.py}): the photons of
+each method are placed in MC/DC's source bank (\texttt{settings.use\_source\_bank}, as the
+RMC drivers do) and transported by MC/DC unchanged, with energy-integrated
+track-length tallies on the four SVs.
+\begin{itemize}
+\item \textbf{SMC}: source photons sampled as in \eqref{eq:source}.
+\item \textbf{FCS}: $R_0$ by ray tracing, plus the banked first-collision source. A source
+photon's ray has optical depth $\tau$ through material; the collision is forced: the
+distance has density $\Sigma_t e^{-\tau(s)}/(1-e^{-\tau})$ (inverse CDF over the ordered
+box segments) and the weight is multiplied by $P = 1 - e^{-\tau}$. The emerging photons
+are drawn from the kernels of Sec.~2 and banked.
+\item \textbf{RMC, $\tilde\psi = \psi_0 + \psi_1$}: $R_0$ and $R_1$ by RQMC, plus the banked
+residual $q_2 = K\psi_1$: every first-collided photon of the FCS construction is forced
+to collide once more (weight times its own $P$) and the emerging photons are banked.
+\end{itemize}
+\paragraph{Unbiasedness.} The expected weighted emission density of a forced collision
+along a ray is $\int_0^{s_b} \Sigma_t e^{-\tau(s)}\, k(\mathbf x(s), \cdot)\,\dd s$ with $k$
+the post-collision kernel, which is the emission of an analog collision along the same
+flight. Applied to the source this gives $q_1 = K\psi_0$; applied once more to the
+first-collided photons, whose flights are an unbiased stochastic estimate of
+$\psi_1 = T^{-1}q_1$ along their rays, it gives $K\psi_1 = q_2$. MC/DC then transports these
+sources with its full physics, so the banked parts estimate $R - R_0$ and
+$R - R_0 - R_1$. The residual is non-negative (a partial Neumann sum), so there is no
+cancellation of signed weights, and the forced flight replaces the randomized inner
+quadrature that a general trial needs at each residual sample.
+\paragraph{Approximations in the forced collisions only.} Coherent scattering is taken as
+exactly forward (MC/DC falls back to $\mu=1$ in about $99.9\%$ of coherent collisions at
+10\,MeV; at the 511\,keV and Compton energies of a second collision the accepted cosines
+are within a few degrees, and $\sigma^{\rm coh}/\sigma_t$ is a few $10^{-3}$), and photoelectric
+absorption emits no fluorescence (lines below 10\,keV for these elements). Everything
+after the banked photon is MC/DC's physics. The agreement of the three totals
+(Sec.~\ref{sec:fomresults}) bounds the effect of these approximations at the quoted
+errors.
+\paragraph{Relation to known methods.} With $\tilde\psi = \psi_0$ this is the classical
+first-collision-source hybrid. With $\tilde\psi = \psi_0 + \psi_1$ it is that hybrid
+extended by one collision order, i.e.\ RMC with a two-term Neumann trial. No
+literature search for prior uses of the second construction has been made; it should
+precede any claim of novelty.
+
+\subsection{Cost and error accounting}
+Times are single-rank wall times of sampling plus MC/DC transport, excluding compilation
+(a warm-up run on a small bank of every method is done first) and data loading. The
+deterministic parts are computed once per SV and their time and RQMC error are added.
+Errors of FCS and RMC are the spread of independent replicas (a source photon can bank
+two correlated annihilation photons); SMC errors are MC/DC's history standard errors
+(independent analog histories), summed over replicas. The time to a 1\% relative error
+on the total is
+\begin{equation}
+T_{1\%} = t_{\rm MC}\,\frac{\sigma_{\rm MC}^2}{(0.01\,R)^2 - \sigma_{\rm det}^2} + t_{\rm det},
+\end{equation}
+with $\sigma_{\rm MC}^2 t_{\rm MC}$ constant in the number of histories.
+
+\subsection{Results}\label{sec:fomresults}
+\texttt{fom.py --sources 2e4 --smc-sources 5e4 --replicas 8 --fom-replicas 16}
+(\texttt{results/fom\_v2.json}): SMC $8\times5\cdot10^4$ source photons, FCS and RMC
+$16\times2\cdot10^4$ each. Sampling plus transport per source photon: SMC 0.74\,ms,
+FCS 0.34\,ms, RMC 0.33\,ms (the forced methods bank about one photon per source photon,
+but start them inside the spacecraft). $R_0$ and $R_1$ took 0.01--0.04\,s and 0.14--0.15\,s
+per SV ($2^{10}\times8$ points), with relative errors $\le 4\times10^{-4}$ and
+$\le 5\times10^{-3}$.
+\begin{center}
+\begin{tabular}{lccc}
+\toprule
+SV & SMC & FCS & RMC ($\tilde\psi=\psi_0+\psi_1$) \\
+\midrule
+obc   & $(1.7927 \pm 0.024)\times10^{-2}$ & $(1.7957 \pm 0.0034)\times10^{-2}$ & $(1.7995 \pm 0.0014)\times10^{-2}$ \\
+eps   & $(1.1235 \pm 0.014)\times10^{-2}$ & $(1.1604 \pm 0.0047)\times10^{-2}$ & $(1.1599 \pm 0.0011)\times10^{-2}$ \\
+adcs  & $(1.1295 \pm 0.009)\times10^{-1}$ & $(1.1382 \pm 0.0021)\times10^{-1}$ & $(1.1386 \pm 0.0008)\times10^{-1}$ \\
+comms & $(8.311 \pm 0.32)\times10^{-4}$ & $(8.808 \pm 0.065)\times10^{-4}$ & $(8.875 \pm 0.013)\times10^{-4}$ \\
+\bottomrule
+\end{tabular}
+\end{center}
+FCS and RMC agree with each other in every SV ($|z| \le 0.7$) and with SMC within
+$|z| \le 2.55$ (eps; the same SMC replicas are also low against the independent
+$10^6$-history run of G2, $1.162\times10^{-2}$, which agrees with FCS and RMC).
+\begin{center}
+\begin{tabular}{lccccc}
+\toprule
+SV & $T_{1\%}$ SMC & $T_{1\%}$ FCS & $T_{1\%}$ RMC & RMC vs FCS & MC-part FOM, RMC/FCS \\
+\midrule
+obc   & 547\,s  & 3.9\,s  & 0.50\,s & 7.8$\times$ & 12.6 \\
+eps   & 472\,s  & 17.8\,s & 0.58\,s & 31$\times$  & 44 \\
+adcs  & 187\,s  & 3.8\,s  & 0.43\,s & 8.9$\times$ & 14.3 \\
+comms & 4390\,s & 60.5\,s & 2.44\,s & 25$\times$  & 26 \\
+\bottomrule
+\end{tabular}
+\end{center}
+The naive prediction of Sec.~3, $\big(f_c/f_{2+}\big)^2 = 34$, 20, 14.5 and 11, is within a
+factor of three of the measured MC-part ratios: the per-history relative variances of
+the two banked sources are not equal, as that estimate assumed.
+
+\paragraph{Timing caveat.} A two-rank proton job ran concurrently for part of these
+measurements. The SMC phase took 459\,s in a first run (\texttt{fom\_v1}) and 294\,s in
+this one with the same seeds, so absolute times carry roughly $\pm50\%$. Ratios between
+methods measured in adjacent phases are less affected, but not immune.
+
+\section{Verdict and limits}
+\begin{itemize}
+\item In this geometry (thin structures, $M = 0.077$) the uncollided ray trace removes
+most of the SMC cost: FCS alone is 26--139$\times$ faster than SMC to a 1\% SV total.
+That gain belongs to the classical hybrid, not to RMC.
+\item The two-term Neumann trial is a CE RMC trial that MC/DC's photon kernels make
+cheap and exact, and its residual is non-negative. It is a further 8--31$\times$ over FCS
+(436--1800$\times$ over SMC) on the SV totals. That is the RMC-specific gain measured here,
+and it is large enough to justify building it properly.
+\item The deterministic $R_0$, $R_1$ cost is per response region (here 0.15\,s per SV).
+For many responses (spectra in many cells, mesh tallies) it grows linearly while the
+Monte Carlo part is shared, and would erode the gain; a pointwise or adjoint-weighted
+construction would be needed there.
+\item Only monoenergetic 10\,MeV photons and energy-integrated SV fluxes are measured.
+A broad space spectrum adds one dimension to the RQMC integrals. At low energy the
+forced-collision approximations (forward coherent, no fluorescence) must be replaced
+by MC/DC's exact kernels, and photoelectric absorption raises $\Sigma_t$ and the
+collided fraction. Energy deposition requires electron transport (open upstream
+PR \#591).
+\end{itemize}
+\paragraph{Next decisive experiments.} (i) A broad photon spectrum (and 1\,MeV) on the
+same SVs, with exact coherent and fluorescence kernels in the forced collisions; (ii)
+SV spectra rather than totals, with $R_1$ binned in energy (already computed by
+\texttt{once\_collided\_tally}); (iii) the cost scaling with the number of response
+regions; (iv) a literature search for multiple-collision-source hybrids.
+
+\end{document}
