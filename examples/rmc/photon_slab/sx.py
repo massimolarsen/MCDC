@@ -2,9 +2,10 @@
 Streaming-exact (SX) trial for a homogeneous photon slab [0, T] with an isotropic
 incident flux on z = 0 (writeups/photon/photon_slab_sx.tex).
 
-Unknown: the emission density Q~(z, E, mu) = sum_{a,l} c[g, a, k, l] P_a(x_g(E)) P_l(mu)
-on spatial cells k, energy bins g with Legendre order a < A in the bin coordinate
-x_g = (2E - E_g - E_g+1) / (E_g+1 - E_g) (A = 1: flat bins), and Legendre order L in mu. Trial: psi~ = psi_0 + T^-1 Q~ with T = mu d/dz + Sigma'(E), vacuum incoming,
+Unknown: the emission density
+    Q~(z, E, mu) = sum_{a,b,l} c[g, a, k, b, l] P_a(x_g(E)) P_b(xi_k(z)) P_l(mu)
+on spatial cells k (Legendre order b < B <= 3 in xi_k = (2z - z_k - z_k+1)/h_k), energy
+bins g (order a < A in x_g = (2E - E_g - E_g+1)/(E_g+1 - E_g)) and Legendre order L in mu. Trial: psi~ = psi_0 + T^-1 Q~ with T = mu d/dz + Sigma'(E), vacuum incoming,
 evaluated exactly (closed form per cell). Residual: r = K' psi~ - Q~ (no streaming or
 face term), evaluated pointwise by quadrature over (E', theta) and, for coherent
 scattering, the accepted-cosine quantiles.
@@ -32,26 +33,40 @@ def psi0(z, mu, sigma0):
 
 
 @njit(cache=True)
-def q_value(z, mu, coef_g, zed, L, P):
-    """Q~ at (z, mu) for one energy bin: coef_g[k, l]."""
+def _space_legendre(xi, B, out):
+    out[0] = 1.0
+    if B > 1:
+        out[1] = xi
+    if B > 2:
+        out[2] = 1.5 * xi * xi - 0.5
+
+
+@njit(cache=True)
+def q_value(z, mu, cb, zed, L, P):
+    """Q~ at (z, mu) for one energy: cb[k, b, l]."""
     K = zed.shape[0] - 1
+    B = cb.shape[1]
     k = min(max(np.searchsorted(zed, z, side="right") - 1, 0), K - 1)
+    xi = (2.0 * z - zed[k] - zed[k + 1]) / (zed[k + 1] - zed[k])
+    Pb = np.empty(3)
+    _space_legendre(xi, B, Pb)
     legendre(mu, L, P)
     s = 0.0
-    for l in range(L + 1):
-        s += coef_g[k, l] * P[l]
+    for b in range(B):
+        for l in range(L + 1):
+            s += cb[k, b, l] * Pb[b] * P[l]
     return s
 
 
 @njit(cache=True)
 def coef_at(E, coef, eg, out):
-    """out[k, l] = sum_a coef[g, a, k, l] P_a(x_g(E)); False if E is outside the bins."""
+    """out[k, b, l] = sum_a coef[g, a, k, b, l] P_a(x_g(E)); False if E is outside the bins."""
     G = eg.shape[0] - 1
     g = np.searchsorted(eg, E, side="right") - 1
     if g < 0 or g >= G:
         return False
     x = (2.0 * E - eg[g] - eg[g + 1]) / (eg[g + 1] - eg[g])
-    out[:, :] = 0.0
+    out[:, :, :] = 0.0
     p_prev, p = 1.0, x
     for a in range(coef.shape[1]):
         if a == 0:
@@ -62,51 +77,82 @@ def coef_at(E, coef, eg, out):
             p_next = ((2 * a - 1) * x * p - (a - 1) * p_prev) / a
             p_prev, p = p, p_next
             Pa = p
-        out[:, :] += coef[g, a] * Pa
+        out[:, :, :] += coef[g, a] * Pa
     return True
 
 
 @njit(cache=True)
-def psi_c(z, mu, sig, coef_g, zed, L, P):
-    """T^-1 Q~ at (z, mu) for one energy bin with total xs sig (exact, piecewise-constant z)."""
+def _J(n_max, sig, D, out):
+    """out[n] = int_0^D t^n exp(-sig t) dt, n <= n_max (recurrence, or series if sig D small)."""
+    x = sig * D
+    if x > 0.5:
+        e = math.exp(-x)
+        out[0] = -math.expm1(-x) / sig
+        Dn = 1.0
+        for n in range(1, n_max + 1):
+            Dn *= D
+            out[n] = (n * out[n - 1] - Dn * e) / sig
+    else:
+        for n in range(n_max + 1):
+            total = 0.0
+            term = 1.0  # (-x)^m / m!
+            for m in range(30):
+                if m > 0:
+                    term *= -x / m
+                total += term / (n + m + 1)
+            out[n] = D ** (n + 1) * total
+
+
+@njit(cache=True)
+def _cell_path(cb_k, B, L, Pl, sig, s_a, s_b, xi_a, d):
+    """
+    int_{s_a}^{s_b} Q(s) exp(-sig s) ds for one cell: Q = sum_{b,l} c[b, l] P_b(xi) P_l with
+    xi = xi_a - d (s - s_a) along the path.
+    """
+    c0 = 0.0
+    c1 = 0.0
+    c2 = 0.0
+    for l in range(L + 1):
+        c0 += cb_k[0, l] * Pl[l]
+        if B > 1:
+            c1 += cb_k[1, l] * Pl[l]
+        if B > 2:
+            c2 += cb_k[2, l] * Pl[l]
+    g0 = c0 + c1 * xi_a + c2 * (1.5 * xi_a * xi_a - 0.5)
+    g1 = -c1 * d - 3.0 * c2 * xi_a * d
+    g2 = 1.5 * c2 * d * d
+    if g0 == 0.0 and g1 == 0.0 and g2 == 0.0:
+        return 0.0
+    J = np.empty(3)
+    _J(2, sig, s_b - s_a, J)
+    return math.exp(-sig * s_a) * (g0 * J[0] + g1 * J[1] + g2 * J[2])
+
+
+@njit(cache=True)
+def psi_c(z, mu, sig, cb, zed, L, P):
+    """T^-1 Q~ at (z, mu) for one energy with total xs sig: exact for polynomial-in-z cells."""
     K = zed.shape[0] - 1
+    B = cb.shape[1]
+    if abs(mu) <= 1.0e-12:
+        return q_value(z, mu, cb, zed, L, P) / sig
     legendre(mu, L, P)
     total = 0.0
-    if mu > 1.0e-12:
-        for k in range(K):
-            zk, zk1 = zed[k], zed[k + 1]
-            if z <= zk:
+    # Path length s >= 0 back along the direction: z' = z - mu s
+    for k in range(K):
+        zk, zk1 = zed[k], zed[k + 1]
+        if mu > 0.0:
+            if zk >= z:
                 break
-            q = 0.0
-            for l in range(L + 1):
-                q += coef_g[k, l] * P[l]
-            if q == 0.0:
+            s_a = max((z - zk1) / mu, 0.0)
+            s_b = (z - zk) / mu
+        else:
+            if zk1 <= z:
                 continue
-            if z >= zk1:
-                total += q / sig * (math.exp(-sig * (z - zk1) / mu) - math.exp(-sig * (z - zk) / mu))
-            else:
-                total += q / sig * (-math.expm1(-sig * (z - zk) / mu))
-    elif mu < -1.0e-12:
-        a = -mu
-        for k in range(K - 1, -1, -1):
-            zk, zk1 = zed[k], zed[k + 1]
-            if z >= zk1:
-                break
-            q = 0.0
-            for l in range(L + 1):
-                q += coef_g[k, l] * P[l]
-            if q == 0.0:
-                continue
-            if z <= zk:
-                total += q / sig * (math.exp(-sig * (zk - z) / a) - math.exp(-sig * (zk1 - z) / a))
-            else:
-                total += q / sig * (-math.expm1(-sig * (zk1 - z) / a))
-    else:
-        k = min(max(np.searchsorted(zed, z, side="right") - 1, 0), K - 1)
-        q = 0.0
-        for l in range(L + 1):
-            q += coef_g[k, l] * P[l]
-        total = q / sig
+            s_a = max((zk - z) / (-mu), 0.0)
+            s_b = (zk1 - z) / (-mu)
+        h = zk1 - zk
+        xi_a = (2.0 * (z - mu * s_a) - zk - zk1) / h
+        total += _cell_path(cb[k], B, L, P, sig, s_a, s_b, xi_a, 2.0 * mu / h)
     return total
 
 
@@ -155,7 +201,7 @@ def k_psi(z, E, mu, coef, zed, eg, L, E0, tabs):
     """K' psi~ at (z, E, mu) for E in the continuum window (E < E0)."""
     grid, inc, pe, pp, coh, E_tab, Pf, mu_q, u_w = tabs
     P = np.empty(MAX_L + 1)
-    cbuf = np.empty((coef.shape[2], coef.shape[3]))
+    cbuf = np.empty((coef.shape[2], coef.shape[3], coef.shape[4]))
     sigma0 = sigma_prime(E0, grid, inc, pe, pp, coh, E_tab, Pf)
     total = 0.0
     # Compton from the uncollided line
@@ -209,7 +255,7 @@ def line_e0_weight(z, mu, E0, tabs):
     sigma0 = sigma_prime(E0, grid, inc, pe, pp, coh, E_tab, Pf)
     s_acc, nodes = coherent_accepted(E0, grid, coh, E_tab, Pf, mu_q)
     acc = 0.0
-    dummy = np.zeros((1, 1))
+    dummy = np.zeros((1, 1, 1))
     for i in range(nodes.shape[0]):
         acc += u_w[i] * theta_avg_psi(z, mu, nodes[i], 1.0, dummy, np.array([0.0, 1.0]), 0, P,
                                       True, sigma0)
@@ -220,7 +266,7 @@ def line_e0_weight(z, mu, E0, tabs):
 def residual(z, E, mu, coef, zed, eg, L, E0, tabs):
     """Continuum residual r = K' psi~ - Q~ at (z, E, mu), E in [E_min, E0)."""
     P = np.empty(MAX_L + 1)
-    cbuf = np.empty((coef.shape[2], coef.shape[3]))
+    cbuf = np.empty((coef.shape[2], coef.shape[3], coef.shape[4]))
     q = q_value(z, mu, cbuf, zed, L, P) if coef_at(E, coef, eg, cbuf) else 0.0
     return k_psi(z, E, mu, coef, zed, eg, L, E0, tabs) - q
 
@@ -246,7 +292,7 @@ def psi_c_bins(coef, zed, eg, L, zf, ef, mf, tabs, xz, wz, xe, we, xm, wm, out):
     grid, inc, pe, pp, coh, E_tab, Pf, mu_q, u_w = tabs
     for e in prange(ef.shape[0] - 1):
         P = np.empty(MAX_L + 1)
-        cbuf = np.empty((coef.shape[2], coef.shape[3]))
+        cbuf = np.empty((coef.shape[2], coef.shape[3], coef.shape[4]))
         for ie in range(xe.shape[0]):
             E = 0.5 * (ef[e] + ef[e + 1]) + 0.5 * (ef[e + 1] - ef[e]) * xe[ie]
             if not coef_at(E, coef, eg, cbuf):
@@ -267,15 +313,17 @@ def psi_c_bins(coef, zed, eg, L, zf, ef, mf, tabs, xz, wz, xe, we, xm, wm, out):
 @njit(cache=True, parallel=True)
 def residual_moments(coef, zed, eg, L, E0, tabs, xz, wz, xe, we, xm, wm, out):
     """
-    out[g, a, k, l] = int_k int_g int_{-1}^{1} r(z, E, mu) P_a(x_g(E)) P_l(mu): the moments
+    out[g, a, k, b, l] = int_k int_g int_{-1}^{1} r P_a(x_g(E)) P_b(xi_k(z)) P_l(mu): moments
     of the pointwise residual by tensor Gauss-Legendre (mu split at 0).
     """
     G = eg.shape[0] - 1
     K = zed.shape[0] - 1
     A = coef.shape[1]
+    B = coef.shape[3]
     for g in prange(G):
         P = np.empty(MAX_L + 1)
         Pa = np.empty(A)
+        Pb = np.empty(3)
         for ie in range(xe.shape[0]):
             x = xe[ie]
             E = 0.5 * (eg[g] + eg[g + 1]) + 0.5 * (eg[g + 1] - eg[g]) * x
@@ -283,6 +331,7 @@ def residual_moments(coef, zed, eg, L, E0, tabs, xz, wz, xe, we, xm, wm, out):
             for k in range(K):
                 for iz in range(xz.shape[0]):
                     z = 0.5 * (zed[k] + zed[k + 1]) + 0.5 * (zed[k + 1] - zed[k]) * xz[iz]
+                    _space_legendre(xz[iz], B, Pb)
                     for half in range(2):
                         for im in range(xm.shape[0]):
                             mu = 0.5 * (xm[im] + 1.0) - (1.0 if half == 0 else 0.0)
@@ -291,5 +340,6 @@ def residual_moments(coef, zed, eg, L, E0, tabs, xz, wz, xe, we, xm, wm, out):
                                  * (zed[k + 1] - zed[k]) * 0.5 * wm[im])
                             legendre(mu, L, P)
                             for a in range(A):
-                                for l in range(L + 1):
-                                    out[g, a, k, l] += w * r * Pa[a] * P[l]
+                                for b in range(B):
+                                    for l in range(L + 1):
+                                        out[g, a, k, b, l] += w * r * Pa[a] * Pb[b] * P[l]

@@ -137,7 +137,7 @@ def trial_transmitted(coef, zed, eg, L, T, tabs):
     P = np.empty(17)
     mu = 0.5 * (GL_M_X + 1.0)
     wm = 0.5 * GL_M_W
-    cbuf = np.empty((coef.shape[2], coef.shape[3]))
+    cbuf = np.empty((coef.shape[2], coef.shape[3], coef.shape[4]))
     for g in range(len(eg) - 1):
         for xi, wi in zip(xe, we):
             E = 0.5 * (eg[g] + eg[g + 1]) + 0.5 * (eg[g + 1] - eg[g]) * xi
@@ -162,6 +162,7 @@ def main():
     parser.add_argument("--name", default=None)
     parser.add_argument("--energy-order", type=int, default=0, help="Legendre order in E per bin")
     parser.add_argument("--align", type=int, default=0, help="1: an edge on the E0 Compton edge")
+    parser.add_argument("--space-order", type=int, default=0, help="Legendre order in z per cell")
     args, _ = parser.parse_known_args()
     T, E0, N = args.thickness, args.energy, int(args.histories)
     K, L = args.cells, args.order
@@ -175,17 +176,18 @@ def main():
         eg[k] = edge
     zed = zf[:: (len(zf) - 1) // K]
     tabs = Data().arrays()
-    proj = Projector(zf, ef, mf, zed, eg, L, E0, tabs, A=A)
+    B = args.space_order + 1
+    proj = Projector(zf, ef, mf, zed, eg, L, E0, tabs, A=A, B=B)
     gl = lambda n: np.polynomial.legendre.leggauss(n)
     nodes_bins2 = (*gl(2), *gl(2), *gl(2))
     nodes_bins3 = (*gl(3), *gl(3), *gl(3))
-    nodes_res = (*gl(3), *gl(A + 3), *gl(8))
+    nodes_res = (*gl(B + 2), *gl(A + 3), *gl(8))
     rng = np.random.default_rng(20261028)
 
     transport = Transport(T, E0, 2 * N + 16)
     particles = np.empty((2 * N + 16, 4))
     # Warm-up compiles transport and the residual kernels
-    coef = np.zeros((len(eg) - 1, A, K, L + 1))
+    coef = np.zeros((len(eg) - 1, A, K, B, L + 1))
     pts = np.array([[0.5 * T, 0.5 * E0, 0.3]])
     tmp = np.empty(1)
     residual_many(pts, coef, zed, eg, L, E0, tabs, tmp)
@@ -267,6 +269,18 @@ def main():
     sd_tr = ptr.std(ddof=1) / math.sqrt(R)
     t_rmc = t_res_total * 2 + t_tr_total + t_update  # CPU seconds (2 threads for residuals)
 
+    with h5py.File(f"{args.reference}.h5", "r") as f:
+        has_responses = "zflux" in f["tallies"]
+    if not has_responses:
+        print(f"RMC: CPU {t_rmc:.1f}s (residual {t_res_total:.1f}s x2 threads, transport "
+              f"{t_tr_total:.1f}s, update {t_update:.1f}s); floor ||r||_1 = {np.mean(masses):.4e}; "
+              "reference has no response tallies (no agreement check)")
+        with open(f"{name}.json", "w") as f:
+            json.dump(dict(args=vars(args), history=history, floor=float(np.mean(masses)),
+                           t_rmc=t_rmc, t_res=t_res_total, t_transport=t_tr_total,
+                           t_update=t_update, est_z=est_z.tolist(), sd_z=sd_z.tolist(),
+                           est_tr=est_tr, sd_tr=sd_tr, N=N), f, indent=1, default=float)
+        return
     with h5py.File(f"{args.reference}.h5", "r") as f:
         ref_z = np.squeeze(f["tallies/zflux/flux/mean"][()])
         sdz_ref = np.squeeze(f["tallies/zflux/flux/sdev"][()])
