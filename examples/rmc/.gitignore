@@ -12,3 +12,4 @@ space/*/results/*.log
 space/proton/lib/
 neural_0d/results/tmp*
 neural_0d/*.log
+cell_bases/*.log
