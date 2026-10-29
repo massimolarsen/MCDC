@@ -1,0 +1,126 @@
+== sig 10 Tw 1.0 p 1
+  residual mass by iteration (source mass 0.12): 0.244 0.0828 0.0434 0.0338 0.03
+  time per replicate: SMC 49.1 ms, RMC 60.9 ms; agreement rms z 1.01, max 2.16
+  k=0: FOM_RMC/FOM_SMC median      7.31 [min     2.24, max     13.73] SMC rel sd median 1.07e-02
+  k=1: FOM_RMC/FOM_SMC median      6.52 [min     2.32, max     18.88] SMC rel sd median 5.35e-02
+  k=2: FOM_RMC/FOM_SMC median      7.25 [min     5.36, max     17.65] SMC rel sd median 1.74e+00
+  k=3: FOM_RMC/FOM_SMC median      6.03 [min     1.72, max      9.86] SMC rel sd median 1.17e+01
+== sig 10 Tw 1.0 p 2
+  residual mass by iteration (source mass 0.12): 0.244 0.101 0.0525 0.0319 0.0225
+  time per replicate: SMC 49.1 ms, RMC 60.5 ms; agreement rms z 1.07, max 2.88
+  k=0: FOM_RMC/FOM_SMC median      7.18 [min     3.46, max     31.19] SMC rel sd median 1.07e-02
+  k=1: FOM_RMC/FOM_SMC median      9.68 [min     4.37, max     17.98] SMC rel sd median 5.35e-02
+  k=2: FOM_RMC/FOM_SMC median     12.41 [min     4.66, max     27.09] SMC rel sd median 1.74e+00
+  k=3: FOM_RMC/FOM_SMC median      6.06 [min     2.85, max     13.75] SMC rel sd median 1.17e+01
+== sig 10 Tw 1.0 p 3
+  residual mass by iteration (source mass 0.12): 0.244 0.13 0.0828 0.0556 0.0392
+  time per replicate: SMC 50.1 ms, RMC 62.9 ms; agreement rms z 1.04, max 2.30
+  k=0: FOM_RMC/FOM_SMC median      3.30 [min     1.44, max      7.04] SMC rel sd median 1.07e-02
+  k=1: FOM_RMC/FOM_SMC median      2.44 [min     0.99, max      8.64] SMC rel sd median 5.35e-02
+  k=2: FOM_RMC/FOM_SMC median      2.68 [min     0.64, max      7.73] SMC rel sd median 1.74e+00
+  k=3: FOM_RMC/FOM_SMC median      1.90 [min     0.77, max      4.76] SMC rel sd median 1.17e+01
+== sig 10 Tw 0.2 p 1
+  residual mass by iteration (source mass 0.334): 0.752 0.28 0.157 0.126 0.119
+  time per replicate: SMC 56.7 ms, RMC 61.1 ms; agreement rms z 1.00, max 2.34
+  k=0: FOM_RMC/FOM_SMC median      1.49 [min     0.70, max      3.97] SMC rel sd median 8.65e-03
+  k=1: FOM_RMC/FOM_SMC median      2.37 [min     1.20, max      6.08] SMC rel sd median 5.04e-02
+  k=2: FOM_RMC/FOM_SMC median      1.97 [min     1.13, max      8.77] SMC rel sd median 4.27e-01
+  k=3: FOM_RMC/FOM_SMC median      1.94 [min     0.89, max      4.11] SMC rel sd median 4.22e+00
+== sig 10 Tw 0.2 p 2
+  residual mass by iteration (source mass 0.334): 0.736 0.35 0.184 0.113 0.0824
+  time per replicate: SMC 50.4 ms, RMC 61.3 ms; agreement rms z 1.11, max 2.68
+  k=0: FOM_RMC/FOM_SMC median      2.69 [min     1.22, max      9.57] SMC rel sd median 8.65e-03
+  k=1: FOM_RMC/FOM_SMC median      3.67 [min     1.03, max      7.94] SMC rel sd median 5.04e-02
+  k=2: FOM_RMC/FOM_SMC median      3.59 [min     1.40, max     11.05] SMC rel sd median 4.27e-01
+  k=3: FOM_RMC/FOM_SMC median      3.23 [min     0.55, max      6.29] SMC rel sd median 4.22e+00
+== sig 10 Tw 0.2 p 3
+  residual mass by iteration (source mass 0.334): 0.732 0.442 0.282 0.196 0.143
+  time per replicate: SMC 50.6 ms, RMC 62.0 ms; agreement rms z 1.07, max 2.53
+  k=0: FOM_RMC/FOM_SMC median      0.74 [min     0.29, max      3.52] SMC rel sd median 8.65e-03
+  k=1: FOM_RMC/FOM_SMC median      1.10 [min     0.28, max      3.08] SMC rel sd median 5.04e-02
+  k=2: FOM_RMC/FOM_SMC median      1.32 [min     0.27, max      3.35] SMC rel sd median 4.27e-01
+  k=3: FOM_RMC/FOM_SMC median      0.91 [min     0.07, max      2.60] SMC rel sd median 4.22e+00
+== sig 10 Tw 0.02 p 1
+  residual mass by iteration (source mass 0.483): 0.961 0.423 0.238 0.195 0.185
+  time per replicate: SMC 51.5 ms, RMC 61.5 ms; agreement rms z 1.18, max 2.60
+  k=0: FOM_RMC/FOM_SMC median      1.24 [min     0.31, max      4.07] SMC rel sd median 8.93e-03
+  k=1: FOM_RMC/FOM_SMC median      2.08 [min     0.38, max      5.50] SMC rel sd median 4.19e-02
+  k=2: FOM_RMC/FOM_SMC median      1.46 [min     0.46, max      4.89] SMC rel sd median 3.43e-01
+  k=3: FOM_RMC/FOM_SMC median      1.67 [min     0.21, max      4.47] SMC rel sd median 3.33e+00
+== sig 10 Tw 0.02 p 2
+  residual mass by iteration (source mass 0.483): 0.938 0.53 0.286 0.173 0.126
+  time per replicate: SMC 51.1 ms, RMC 61.6 ms; agreement rms z 1.23, max 3.38
+  k=0: FOM_RMC/FOM_SMC median      3.73 [min     0.76, max      4.64] SMC rel sd median 8.93e-03
+  k=1: FOM_RMC/FOM_SMC median      3.11 [min     0.70, max     24.37] SMC rel sd median 4.19e-02
+  k=2: FOM_RMC/FOM_SMC median      3.95 [min     0.48, max      9.61] SMC rel sd median 3.43e-01
+  k=3: FOM_RMC/FOM_SMC median      3.01 [min     0.80, max      8.41] SMC rel sd median 3.33e+00
+== sig 10 Tw 0.02 p 3
+  residual mass by iteration (source mass 0.483): 0.852 0.616 0.401 0.268 0.191
+  time per replicate: SMC 51.0 ms, RMC 67.1 ms; agreement rms z 0.92, max 2.62
+  k=0: FOM_RMC/FOM_SMC median      1.53 [min     0.11, max      4.34] SMC rel sd median 8.93e-03
+  k=1: FOM_RMC/FOM_SMC median      1.32 [min     0.19, max      9.81] SMC rel sd median 4.19e-02
+  k=2: FOM_RMC/FOM_SMC median      1.58 [min     0.11, max      6.03] SMC rel sd median 3.43e-01
+  k=3: FOM_RMC/FOM_SMC median      1.72 [min     0.16, max      4.19] SMC rel sd median 3.33e+00
+== sig 100 Tw 1.0 p 1
+  residual mass by iteration (source mass 1.2): 0.244 0.231 0.216 0.21 0.209
+  time per replicate: SMC 51.5 ms, RMC 56.3 ms; agreement rms z 0.80, max 1.59
+  k=0: FOM_RMC/FOM_SMC median    518.13 [min     5.11, max   1153.48] SMC rel sd median 1.68e-02
+  k=1: FOM_RMC/FOM_SMC median    378.76 [min     1.58, max   1561.95] SMC rel sd median 1.44e-01
+  k=2: FOM_RMC/FOM_SMC median    588.91 [min     1.54, max   2481.89] SMC rel sd median 3.01e+00
+  k=3: FOM_RMC/FOM_SMC median    341.81 [min     4.80, max   2219.96] SMC rel sd median 6.08e+00
+== sig 100 Tw 1.0 p 2
+  residual mass by iteration (source mass 1.2): 0.244 0.157 0.135 0.123 0.121
+  time per replicate: SMC 55.7 ms, RMC 60.3 ms; agreement rms z 0.79, max 1.51
+  k=0: FOM_RMC/FOM_SMC median    625.13 [min    12.98, max   1660.22] SMC rel sd median 1.68e-02
+  k=1: FOM_RMC/FOM_SMC median    654.49 [min     9.72, max   1638.87] SMC rel sd median 1.44e-01
+  k=2: FOM_RMC/FOM_SMC median    763.51 [min     4.87, max   2503.70] SMC rel sd median 3.01e+00
+  k=3: FOM_RMC/FOM_SMC median    809.25 [min    10.88, max   2357.37] SMC rel sd median 6.08e+00
+== sig 100 Tw 1.0 p 3
+  residual mass by iteration (source mass 1.2): 0.244 0.112 0.0795 0.0665 0.0607
+  time per replicate: SMC 53.1 ms, RMC 59.1 ms; agreement rms z 0.80, max 1.52
+  k=0: FOM_RMC/FOM_SMC median    676.36 [min    65.81, max   1729.43] SMC rel sd median 1.68e-02
+  k=1: FOM_RMC/FOM_SMC median    696.98 [min    29.38, max   2109.90] SMC rel sd median 1.44e-01
+  k=2: FOM_RMC/FOM_SMC median    920.24 [min    36.09, max   2100.41] SMC rel sd median 3.01e+00
+  k=3: FOM_RMC/FOM_SMC median    573.90 [min    54.03, max   1972.85] SMC rel sd median 6.08e+00
+== sig 100 Tw 0.2 p 1
+  residual mass by iteration (source mass 3.34): 0.752 0.705 0.668 0.649 0.654
+  time per replicate: SMC 51.4 ms, RMC 57.1 ms; agreement rms z 0.95, max 2.72
+  k=0: FOM_RMC/FOM_SMC median     15.16 [min     2.50, max    387.61] SMC rel sd median 2.83e-02
+  k=1: FOM_RMC/FOM_SMC median     10.50 [min     3.11, max    162.50] SMC rel sd median 1.49e-01
+  k=2: FOM_RMC/FOM_SMC median     15.18 [min     1.99, max    234.41] SMC rel sd median 1.63e+00
+  k=3: FOM_RMC/FOM_SMC median     10.13 [min     4.84, max    253.85] SMC rel sd median 3.68e+00
+== sig 100 Tw 0.2 p 2
+  residual mass by iteration (source mass 3.34): 0.736 0.453 0.38 0.346 0.341
+  time per replicate: SMC 51.4 ms, RMC 58.4 ms; agreement rms z 0.98, max 2.71
+  k=0: FOM_RMC/FOM_SMC median    101.12 [min    12.95, max   1426.11] SMC rel sd median 2.83e-02
+  k=1: FOM_RMC/FOM_SMC median    120.60 [min    11.08, max   1075.77] SMC rel sd median 1.49e-01
+  k=2: FOM_RMC/FOM_SMC median    180.79 [min     5.00, max   1044.69] SMC rel sd median 1.63e+00
+  k=3: FOM_RMC/FOM_SMC median    150.76 [min    12.98, max   1334.96] SMC rel sd median 3.68e+00
+== sig 100 Tw 0.2 p 3
+  residual mass by iteration (source mass 3.34): 0.732 0.333 0.222 0.182 0.167
+  time per replicate: SMC 51.5 ms, RMC 59.6 ms; agreement rms z 0.98, max 2.70
+  k=0: FOM_RMC/FOM_SMC median    168.18 [min    26.91, max   2071.42] SMC rel sd median 2.83e-02
+  k=1: FOM_RMC/FOM_SMC median    136.79 [min    31.76, max   2466.34] SMC rel sd median 1.49e-01
+  k=2: FOM_RMC/FOM_SMC median    330.16 [min    43.45, max   1169.51] SMC rel sd median 1.63e+00
+  k=3: FOM_RMC/FOM_SMC median    125.59 [min    36.30, max   1982.91] SMC rel sd median 3.68e+00
+== sig 100 Tw 0.02 p 1
+  residual mass by iteration (source mass 4.83): 0.978 1.23 1.31 1.29 1.31
+  time per replicate: SMC 51.8 ms, RMC 59.4 ms; agreement rms z 1.12, max 2.92
+  k=0: FOM_RMC/FOM_SMC median      2.80 [min     0.01, max    177.88] SMC rel sd median 2.80e-02
+  k=1: FOM_RMC/FOM_SMC median      2.87 [min     0.01, max    211.39] SMC rel sd median 3.88e+00
+  k=2: FOM_RMC/FOM_SMC median      2.59 [min     0.01, max    132.21] SMC rel sd median 3.43e+00
+  k=3: FOM_RMC/FOM_SMC median      3.15 [min     0.01, max    239.47] SMC rel sd median 2.41e+00
+== sig 100 Tw 0.02 p 2
+  residual mass by iteration (source mass 4.83): 0.942 0.614 0.583 0.583 0.58
+  time per replicate: SMC 55.0 ms, RMC 59.8 ms; agreement rms z 1.20, max 3.20
+  k=0: FOM_RMC/FOM_SMC median     17.22 [min     0.06, max    729.47] SMC rel sd median 2.80e-02
+  k=1: FOM_RMC/FOM_SMC median     14.81 [min     0.04, max    390.01] SMC rel sd median 3.88e+00
+  k=2: FOM_RMC/FOM_SMC median     24.10 [min     0.05, max    598.37] SMC rel sd median 3.43e+00
+  k=3: FOM_RMC/FOM_SMC median     22.13 [min     0.04, max   1420.96] SMC rel sd median 2.41e+00
+== sig 100 Tw 0.02 p 3
+  residual mass by iteration (source mass 4.83): 0.853 0.383 0.314 0.302 0.297
+  time per replicate: SMC 52.4 ms, RMC 61.0 ms; agreement rms z 1.14, max 3.44
+  k=0: FOM_RMC/FOM_SMC median     58.86 [min     0.36, max   5677.73] SMC rel sd median 2.80e-02
+  k=1: FOM_RMC/FOM_SMC median     49.62 [min     0.16, max   1873.97] SMC rel sd median 3.88e+00
+  k=2: FOM_RMC/FOM_SMC median     47.42 [min     0.29, max   2102.90] SMC rel sd median 3.43e+00
+  k=3: FOM_RMC/FOM_SMC median     62.86 [min     0.28, max   6924.08] SMC rel sd median 2.41e+00
