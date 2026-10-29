@@ -279,6 +279,25 @@ def bin_averages(edges, En, Qn, data_E, data_sa):
     return out
 
 
+def bin_fit(edges, En, target, order):
+    """L2(dE) projection of the target onto Legendre polynomials of order <= `order` per bin."""
+    Q = np.zeros_like(target)
+    g = np.clip(np.searchsorted(edges, En, side="right") - 1, 0, len(edges) - 2)
+    w = np.gradient(En)  # node weights ~ dE
+    resid = 0.0
+    for b in range(len(edges) - 1):
+        k = g == b
+        if k.sum() <= order:
+            continue
+        x = (2 * En[k] - edges[b] - edges[b + 1]) / (edges[b + 1] - edges[b])
+        V = np.polynomial.legendre.legvander(x, order)
+        sw = np.sqrt(w[k])
+        c, *_ = np.linalg.lstsq(V * sw[:, None], target[k] * sw, rcond=None)
+        Q[k] = V @ c
+    rel = float(np.sqrt(np.sum(w * (Q - target) ** 2) / np.sum(w * target ** 2)))
+    return Q, rel
+
+
 def k_of_binned(edges, eps, En):
     """K eps at the nodes for eps piecewise constant on edges: int_E^E0 eps / E' dE'."""
     seg = eps * np.log(edges[1:] / edges[:-1])  # full-bin integrals of eps / E'
@@ -293,6 +312,8 @@ def main():
     parser.add_argument("--iterations", type=int, default=30)
     parser.add_argument("--passes", type=int, default=20)
     parser.add_argument("--width", type=int, default=32)
+    parser.add_argument("--basis", default="neural", choices=["neural", "flat", "quadratic"],
+                        help="trial emission density: MLP, or per-bin polynomial (order 0 / 2) on G=100")
     parser.add_argument("--name", default="results/neural_G100")
     args, _ = parser.parse_known_args()
     os.makedirs(os.path.join(HERE, "results"), exist_ok=True)
@@ -354,8 +375,11 @@ def main():
         # Target emission density K(phi~ + eps~) at the nodes; fit g = E Q on a subsample
         target = C + k_of_binned(edges_fine, eps_f, En)
         sub = np.unique(np.linspace(0, len(En) - 1, 3000).astype(int))
-        fit = net.train(x_nodes[sub], (En * target)[sub], steps=1500 if n == 0 else 600)
-        Qn = net.forward(x_nodes)[0] / En
+        if args.basis == "neural":
+            fit = net.train(x_nodes[sub], (En * target)[sub], steps=1500 if n == 0 else 600)
+            Qn = net.forward(x_nodes)[0] / En
+        else:
+            Qn, fit = bin_fit(edges_ref, En, target, 0 if args.basis == "flat" else 2)
         t_fit = time.perf_counter() - t
         t_total += t_res + t_tr + t_fit
         rms, linf = errors(estimate)
