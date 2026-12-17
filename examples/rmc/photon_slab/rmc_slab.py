@@ -36,6 +36,8 @@ from physics import Data
 from projection import Projector
 from physics import ELECTRON_MASS
 from sx import coef_at, line_many, psi_c, psi_c_bins, residual_many, residual_moments
+from integrated import (N_NODE, h_table, m_table, residual_point_many,
+                        residual_point_moments, sample_integrated)
 
 GL_M_X, GL_M_W = np.polynomial.legendre.leggauss(32)
 
@@ -163,6 +165,8 @@ def main():
     parser.add_argument("--energy-order", type=int, default=0, help="Legendre order in E per bin")
     parser.add_argument("--align", type=int, default=0, help="1: an edge on the E0 Compton edge")
     parser.add_argument("--space-order", type=int, default=0, help="Legendre order in z per cell")
+    parser.add_argument("--sampler", default="pointwise", choices=["pointwise", "integrated"])
+    parser.add_argument("--alpha", type=float, default=0.8, help="integrated: weight of f in q_out")
     args, _ = parser.parse_known_args()
     T, E0, N = args.thickness, args.energy, int(args.histories)
     K, L = args.cells, args.order
@@ -195,8 +199,62 @@ def main():
     particles[0] = [0.5 * T, 0.5 * E0, 0.3, 1e-9]
     transport.run(particles, 1, 1)
     strata = Strata(T, E0, K, len(eg) - 1)
+    integrated = args.sampler == "integrated"
+    if integrated:
+        hg, ht = h_table(E_MIN, ef[-1], eg, L, A)
+        strata_s = Strata(T, E0, K, len(eg) - 1)
+        state = dict(m=np.zeros((K, N_NODE, len(eg) - 1, A, L + 1)), share=0.5)
+        # Warm-up of the integrated kernels
+        m_table(coef, zed, eg, L, tabs, hg, ht, 2, 2, 1, state["m"])
+        out_s = np.empty((1, 4))
+        sample_integrated(pts, np.ones(1), 1, coef, zed, eg, L, tabs, hg, ht, args.alpha, 1, out_s)
+        residual_point_many(pts, coef, zed, eg, L, E0, tabs, state["m"], tmp)
+
+    def correction_integrated(coef, seed):
+        """Residual photons of r_s (integrand-level cancellation) and r_p (pointwise)."""
+        t = time.perf_counter()
+        m = np.zeros_like(state["m"])
+        m_table(coef, zed, eg, L, tabs, hg, ht, 200, 32, 7919 * seed, m)
+        state["m"] = m
+        N_s = int(round(N * min(max(state["share"], 0.1), 0.9)))
+        N_p = N - N_s
+        ipts, idens, iidx = strata_s.sample(N_s, rng)
+        out_s = np.empty((N_s, 4))
+        mass_s = sample_integrated(ipts, idens, N_s, coef, zed, eg, L, tabs, hg, ht,
+                                   args.alpha, seed, out_s)
+        strata_s.update(iidx, out_s[:, 3] * idens * N_s, idens)
+        pts, dens, idx = strata.sample(N_p, rng)
+        r = np.empty(N_p)
+        residual_point_many(pts, coef, zed, eg, L, E0, tabs, m, r)
+        strata.update(idx, r, dens)
+        mass_p = float(np.mean(np.abs(r) / dens))
+        state["share"] = mass_s / (mass_s + mass_p) if mass_s + mass_p > 0 else 0.5
+        N_line = max(N // 200, 8)
+        u = rng.random((N_line, 2))
+        lpts = np.column_stack([u[:, 0] * T, np.full(N_line, E0), 2 * u[:, 1] - 1])
+        lw = np.empty(N_line)
+        line_many(lpts, E0, tabs, lw)
+        t_res = time.perf_counter() - t
+        n = N + N_line
+        particles[:N_s, :3] = out_s[:, :3]
+        particles[:N_s, 3] = out_s[:, 3]
+        particles[N_s:N, :3] = pts
+        particles[N_s:N, 3] = r / (dens * N_p)
+        particles[N:n, :3] = lpts
+        particles[N:n, 3] = lw * (2.0 * T) / N_line
+        t = time.perf_counter()
+        out = transport.run(particles, n, seed)
+        t_tr = time.perf_counter() - t
+        fine = np.transpose(out["fine"].reshape(len(mf) - 1, len(ef), len(zf) - 1)[:, :-1, :],
+                            (2, 1, 0))
+        resp = dict(z=out["zflux"], e=out["espec"], tr=float(out["trans_total"][0]))
+        print(f"    integrated: N_s {N_s}, sum|w_s| {mass_s:.4e}, ||r_p||_1 {mass_p:.4e}",
+              flush=True)
+        return fine, resp, mass_s + mass_p, t_res, t_tr
 
     def correction(coef, seed):
+        if integrated:
+            return correction_integrated(coef, seed)
         t = time.perf_counter()
         pts, dens, idx = strata.sample(N, rng)
         r = np.empty(N)
@@ -231,7 +289,11 @@ def main():
         t_tr_total += t_tr
         t = time.perf_counter()
         Mr = np.zeros_like(coef)
-        residual_moments(coef, zed, eg, L, E0, tabs, *nodes_res, Mr)
+        if integrated:
+            # Pi r ~ Pi r_p: Pi r_s is the interpolation and sampling error of the m table
+            residual_point_moments(coef, zed, eg, L, E0, tabs, state["m"], *nodes_res, Mr)
+        else:
+            residual_moments(coef, zed, eg, L, E0, tabs, *nodes_res, Mr)
         coef_new = (coef + proj.coefficients(Mr)
                      + proj.coefficients(proj.moments(eps, uncollided=False)))
         trial = np.zeros_like(eps)
@@ -257,6 +319,13 @@ def main():
         t_tr_total += t_tr
         passes.append(resp)
         masses.append(rmass)
+    # Exact pointwise ||r||_1 of the final trial (for comparison with sum |w|)
+    cpts, cdens, _ = strata.sample(4000, rng)
+    cr = np.empty(len(cpts))
+    residual_many(cpts, coef, zed, eg, L, E0, tabs, cr)
+    r_exact = float(np.mean(np.abs(cr) / cdens))
+    print(f"exact pointwise ||r||_1 of the final trial: {r_exact:.4e}; mean sum|w| of passes "
+          f"{np.mean(masses):.4e}", flush=True)
     pz = np.array([p["z"] for p in passes])
     pe = np.array([p["e"] for p in passes])
     ptr = np.array([p["tr"] for p in passes])
@@ -299,6 +368,7 @@ def main():
           f"z (energy) max {np.max(np.abs(z_e)):.2f} rms {np.sqrt(np.mean(z_e**2)):.2f}; "
           f"transmitted {est_tr:.5e} +- {sd_tr:.1e} vs SMC {ref_tr:.5e} +- {sdtr_ref:.1e} (z {z_tr:+.2f})")
     out = dict(args=vars(args), history=history, floor=float(np.mean(masses)),
+               r_exact=r_exact,
                t_rmc=t_rmc, t_res=t_res_total, t_transport=t_tr_total, t_update=t_update,
                est_z=est_z.tolist(), sd_z=sd_z.tolist(), ref_z=ref_z.tolist(),
                sdz_ref=sdz_ref.tolist(), est_e=est_e.tolist(), sd_e=sd_e.tolist(),
