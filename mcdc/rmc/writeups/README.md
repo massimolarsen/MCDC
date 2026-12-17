@@ -21,3 +21,6 @@ LaTeX notes for `mcdc/rmc`, grouped by topic. Each `.tex` builds on its own
     continuous) and the `flux-xyz` tally moments.
   - `streaming_source.tex`: experimental characteristic source trials, unbiased
     randomized inner and baseline integration, error accounting and scope.
+  - `streaming_exact_ce.tex`: iterative CE RMC in 3D with a streaming-exact trial
+    (isotropic polynomial emission, backward rays, volume-only residual, MC
+    projection of the emission); why local LC/DG trials failed in 3D; FOM vs SMC.

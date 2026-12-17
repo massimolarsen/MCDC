@@ -21,12 +21,15 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 sys.path.insert(0, os.path.join(HERE, ".."))
 
+import c5g7  # noqa: E402
 import common  # noqa: E402
 import data  # noqa: E402
 import sn3d  # noqa: E402
 from project import AngularBasis, Study, streaming_exact  # noqa: E402
 
-QUADRATURE = (4, 8, 8)  # mu intervals, phi intervals, Gauss points: 2048 directions
+# mu intervals, phi intervals, Gauss points: 2048 directions (BASIS_QUADRATURE="8,16,8" etc.
+# for a quadrature refinement check; patches J = 8, 32 need multiples of (2, 4), (4, 8))
+QUADRATURE = tuple(int(v) for v in os.environ.get("BASIS_QUADRATURE", "4,8,8").split(","))
 L_SCATTER = 7
 ENERGY = ("E0", "E1")
 ANGULAR = ("J8p0", "J8p1", "J8p2", "J32p0", "J32p1", "J32p2", "P1", "P3", "P5", "P7")
@@ -124,27 +127,48 @@ PROBLEMS = {
     "thermal-lattice": lambda n=4: pin("thermal", "lattice", n=n),
     "thermal-isolated": lambda n=4: pin("thermal", "isolated", n=n),
     "fast-lattice": lambda n=4: pin("fast", "lattice", n=n),
+    "c5g7-pin-fission": lambda n=4: c5g7.problem(1, True, n=n),
+    "c5g7-pin-nofission": lambda n=4: c5g7.problem(1, False, n=n),
+    "c5g7-lattice-fission": lambda n=2: c5g7.problem(3, True, n=n, tol=1e-4),
 }
+
+
+_REFERENCE = {}
+
+
+def reference(name, p, quadrature, L):
+    """S_N reference of problem p, solved once per process (run and run_sx share it)."""
+    key = (name, p["n"])
+    if key not in _REFERENCE:
+        start = time.time()
+        psi, stats = sn3d.solve(
+            dict(x=p["fine"][0], y=p["fine"][1], z=p["fine"][2], material=p["material"],
+                 Sigma_t=p["Sigma_t"], T=p["T"], E_fine=p["E_fine"], q=p["q"], bc=p["bc"],
+                 tol=p.get("tol", 1e-6)),
+            quadrature, L, verbose=name.startswith("c5g7"),
+        )
+        print(f"  reference: {time.time() - start:.0f} s, iterations "
+              f"{max(s[1] for s in stats)} max", flush=True)
+        _REFERENCE[key] = psi
+    return _REFERENCE[key]
 
 
 def run(name, refine=1, n=None):
     print(f"== {name}, trial mesh refined x{refine}", flush=True)
     p = PROBLEMS[name]() if n is None else PROBLEMS[name](n=n)
     quadrature = sn3d.product_quadrature(*QUADRATURE)
-    start = time.time()
-    psi, stats = sn3d.solve(
-        dict(x=p["fine"][0], y=p["fine"][1], z=p["fine"][2], material=p["material"],
-             Sigma_t=p["Sigma_t"], T=p["T"], E_fine=p["E_fine"], q=p["q"], bc=p["bc"]),
-        quadrature, L_SCATTER, verbose=False,
-    )
-    print(f"  reference: {time.time() - start:.0f} s, iterations "
-          f"{max(s[1] for s in stats)} max", flush=True)
+    L = p.get("L", L_SCATTER)
+    suffix = ("" if n is None else f"_n{n}") + (
+        "" if QUADRATURE == (4, 8, 8) else "_q" + "x".join(map(str, QUADRATURE)))
+    psi = reference(name, p, quadrature, L)
     coarse = [refine_edges(e, refine) for e in p["coarse"]]
     study = Study(coarse, p["n"] // refine, psi, p["E_fine"], p["n_fine"], p["Sigma_t"],
-                  p["T"], p["material"], p["q"], p["bc"], quadrature, L_SCATTER)
+                  p["T"], p["material"], p["q"], p["bc"], quadrature, L)
     rows = []
-    angular_set = ANGULAR if refine == 1 else REFINE_ANGULAR
-    spatial_set = SPATIAL if refine == 1 else REFINE_SPATIAL
+    angular_set = p.get("angular", ANGULAR if refine == 1 else REFINE_ANGULAR)
+    spatial_set = p.get("spatial", SPATIAL if refine == 1 else REFINE_SPATIAL)
+    M = study.collision_norm()
+    print(f"  M = ||K psi||/||q|| = {M:.2f}", flush=True)
     energy_set = p["energy"] if refine == 1 else ("E0",)
     for angular in angular_set:
         ang = AngularBasis(angular, *quadrature)
@@ -154,14 +178,15 @@ def run(name, refine=1, n=None):
                 volume, faces, unknowns = study.residual(energy, ang, spatial)
                 rows.append(dict(problem=name, refine=refine, energy=energy, angular=angular,
                                  spatial=spatial, volume=volume, faces=faces,
-                                 residual=volume + faces, unknowns=float(unknowns)))
+                                 residual=volume + faces, unknowns=float(unknowns),
+                                 M=M, fine_per_coarse=p["n"]))
                 print(f"  {energy} {angular:6s} {spatial}: r/q = {volume + faces:.3f} "
                       f"(volume {volume:.3f}, faces {faces:.3f}), unknowns/cell/bin "
                       f"{unknowns:.0f}, {time.time() - start:.0f} s", flush=True)
     for row in rows:
         row.update(study_version=2, quadrature=QUADRATURE,
-                   scattering_order=L_SCATTER, norm_evaluation="fine-cell-averages")
-    with open(os.path.join(HERE, f"results_{name}_r{refine}.json"), "w") as f:
+                   scattering_order=L, norm_evaluation="fine-cell-averages")
+    with open(os.path.join(HERE, f"results_{name}_r{refine}{suffix}.json"), "w") as f:
         json.dump(rows, f, indent=1)
     return rows
 
@@ -171,28 +196,29 @@ def run_sx(name, refine=1, n=None):
     print(f"== {name}, streaming-exact, trial mesh refined x{refine}", flush=True)
     p = PROBLEMS[name]() if n is None else PROBLEMS[name](n=n)
     quadrature = sn3d.product_quadrature(*QUADRATURE)
-    psi, _ = sn3d.solve(
-        dict(x=p["fine"][0], y=p["fine"][1], z=p["fine"][2], material=p["material"],
-             Sigma_t=p["Sigma_t"], T=p["T"], E_fine=p["E_fine"], q=p["q"], bc=p["bc"]),
-        quadrature, L_SCATTER, verbose=False,
-    )
+    L = p.get("L", L_SCATTER)
+    suffix = ("" if n is None else f"_n{n}") + (
+        "" if QUADRATURE == (4, 8, 8) else "_q" + "x".join(map(str, QUADRATURE)))
+    psi = reference(name, p, quadrature, L)
     coarse = [refine_edges(e, refine) for e in p["coarse"]]
     study = Study(coarse, p["n"] // refine, psi, p["E_fine"], p["n_fine"], p["Sigma_t"],
-                  p["T"], p["material"], p["q"], p["bc"], quadrature, L_SCATTER)
+                  p["T"], p["material"], p["q"], p["bc"], quadrature, L)
     rows = []
-    for N in (0, 1, 3):
-        for spatial in ("dg0", "dg1", "dg2", "cg1"):
+    M = study.collision_norm()
+    for N in p.get("sx_orders", (0, 1, 3)):
+        for spatial in p.get("sx_spatial", ("dg0", "dg1", "dg2", "cg1")):
             start = time.time()
-            e, r, unknowns = streaming_exact(study, "E0", N, spatial)
+            e, r, unknowns = streaming_exact(study, "E0", N, spatial, tol=p.get("tol", 1e-5))
             rows.append(dict(problem=name, refine=refine, energy="E0", angular=f"SX-P{N}",
                              spatial=spatial, volume=r, faces=0.0, residual=r,
-                             source_error=e, unknowns=float(unknowns)))
+                             source_error=e, unknowns=float(unknowns), M=M,
+                             fine_per_coarse=p["n"]))
             print(f"  SX-P{N} {spatial}: r/q = {r:.3f} (source error {e:.3f}), "
                   f"unknowns/cell/bin {unknowns:.0f}, {time.time() - start:.0f} s", flush=True)
     for row in rows:
         row.update(study_version=2, quadrature=QUADRATURE,
-                   scattering_order=L_SCATTER, residual_evaluation="direct-trial")
-    with open(os.path.join(HERE, f"results_{name}_sx_r{refine}.json"), "w") as f:
+                   scattering_order=L, residual_evaluation="direct-trial")
+    with open(os.path.join(HERE, f"results_{name}_sx_r{refine}{suffix}.json"), "w") as f:
         json.dump(rows, f, indent=1)
     return rows
 
@@ -214,12 +240,22 @@ if __name__ == "__main__":
     # python run.py NAME [REFINE [N]]: the reference has N fine cells per coarse cell
     args = [a for a in sys.argv[1:] if not a.startswith("--")]
     name = args[0]
+    if "--quick" in sys.argv:  # refinement checks: a subset of the trial spaces, tol 1e-4
+        base = PROBLEMS[name]
+        PROBLEMS[name] = lambda **kw: dict(base(**kw), angular=("P3", "J32p1"),
+                                           spatial=("dg1", "dg2", "cg2"),
+                                           sx_spatial=("dg1", "dg2"), tol=1e-4)
     refine = int(args[1]) if len(args) > 1 else 1
     n = int(args[2]) if len(args) > 2 else None
-    if "--sx" in sys.argv:
+    if "--both" in sys.argv:  # polynomial and streaming-exact trials, one reference solve
+        run(name, refine, n)
+        run_sx(name, refine, n)
+    elif "--sx" in sys.argv:
         run_sx(name, refine, n)
     else:
         run(name, refine, n)
+    if name.startswith("c5g7"):  # tabulated by c5g7_results.py; keep the historical results.md
+        sys.exit(0)
     all_rows = []
     import glob
 

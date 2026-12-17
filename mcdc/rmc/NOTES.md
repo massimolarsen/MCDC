@@ -567,3 +567,192 @@ large terms (|r| about 2% of |S psi~|).
 - This remains early research. A win in some one-group configurations does not
   establish a broadly faster CE method. Localized sources and strongly scattering
   media are required stress tests, not cases to omit from the report.
+
+## 17. C5G7 step 1: multigroup streaming-source RMC and the eps * M scaling (2026-10-18)
+
+Branch `feature/RMC-c5g7`. Standalone research code in `examples/rmc/streaming_source`
+(`c5g7_model.py`, `mg_solver.py`, `mcdc_crosscheck.py`). Math and results:
+`writeups/c5g7/multigroup_streaming_source.tex`.
+
+**Model.** C5G7 7-group data, square pins of equal area (3 cells per pin per axis),
+water reflectors, vacuum outside. Default 25x25 pins x 100 cm (197k cells, 12,480
+pin x axial response bins); with fission and the centre-pin source, k_s ~ 0.93.
+
+**What failed, and why:**
+- **Q~ from a previous Monte Carlo flux (the previous-step idea, cell by cell)**
+  diverges: 1.4M cell-group unknowns are not resolved by 2e4 histories, and the noise
+  feeds back through Q~; E[w^2] grew ~1e3 per step.
+- **Deterministic flat-source Q~** (random-line MOC normalization, GMRES, ~90-110
+  sweeps): stable, but the residual is set by the flat-source representation error:
+  - eps = ||r||_1 / ||K phi~||_1 ~ 6.5% on a 9x9 lattice (converged in lines and inner
+    rays; same with or without fission). 70% of it is in the water reflectors (thermal
+    group); refining them 8x gives 3.6%. Subdividing the fuel did not help.
+  - Case D (25x25, k_s ~ 0.93): ||K phi||_1 / ||q||_1 = M ~ 336, eps = 3.6% at 2^19
+    lines, so ||r|| ~ 12 ||q|| and RMC's per-history variance is ~150x SMC's. The trial
+    is still ~20% low in total fission: a 1-2% multiplication error amplified by
+    1/(1 - k_s).
+- **Inner rays:** K = 4 doubles E|w| against K >= 64; under-resolved line quadrature
+  (2^14 for 197k cells) made the D trial 30% low.
+- **Approximate regional cancellation of fission sites** (bounding experiment, biased):
+  FOM vs SMC 0.008x (none), 0.019-0.044x (pin x 5 cm), 0.08-0.13x (5x5 pins x 20 cm)
+  at 2e4 -> 2e5 histories. The gain grows about as N^0.4, still ~1e3x short of
+  parity per step.
+
+**Conclusion so far.** Per-history variance ratio ~ (eps M)^2, with M the collision
+emissions per source neutron (collisions per neutron x 1/(1 - k_s)). For C5G7-like
+near-critical water lattices M ~ 300, so a trial must be accurate to ~0.3% pointwise
+to break even. No literature analysis of this scaling was found (research memo,
+2026-10-18).
+
+## 18. Polynomial collision sources and the first end-to-end FOM (2026-10-18)
+
+**Basis screening on C5G7 data** (`examples/rmc/basis_study/c5g7_results.md`, ideal
+projections of a converged S_N reference; reflective pin, 20 cm, vacuum in z):
+- Fission on, M = 43: every polynomial flux space leaves r/q = 4.6-24 (best J32p1
+  cg2, eps 10.6%). Streaming-exact (SX) trials with an isotropic collision source:
+  dg0 eps 4.2% (r/q 1.8), dg1 0.6% (0.27), dg2 0.33% (0.15, still falling with mesh).
+- Fission off, M = 10: SX dg2 r/q 0.034. A 3x3 lattice behaves like the pin.
+- SX dg0 matches the flat-source solve's eps (3.6-4.4%): an independent cross-check.
+
+**Linear/quadratic source in the RMC prototype**
+(`examples/rmc/streaming_source/poly_source.py`; write-up "Polynomial collision
+source"): closed-form segment integrals for a polynomial source (series below tau = 1,
+checked to 7e-15), track mass matrices, same GMRES. D = 0 reproduces flat_source.
+9x9 fission lattice (15k cells, M ~ 30), eps at 128 inner rays:
+
+| lines | D=0 | D=1 | D=2 |
+|---|---|---|---|
+| 2^15 | 8.6% | 8.4% | 13.8% |
+| 2^18 | 6.6% | 3.0% | 3.6% |
+| 2^20 | - | 1.79% (r/q 0.53) | 1.71% (r/q 0.51) |
+
+D=1 and D=2 are limited by the noise of the random-line quadrature (eps ~ L^-1/2);
+fitting eps^2 = b^2 + a/L gives a floor of ~1.1% for D=1 and < 0.5% for D=2. The
+solve cost is 400 s (D=1) / 740 s (D=2) at 2^20 on 8 cores.
+
+**End to end, 9x9, 2e4 histories, D=1/D=2 at 2^20 lines, 16 inner rays:**
+- SMC: 0.1 s, total-fission rel 0.66%. RMC: 20 s (D=1) / 39 s (D=2), rel 0.83% / 0.76%.
+  FOM on total fission 1.9e5 (SMC) vs 733 / 442; per bin 235 vs 0.9 / 0.55.
+- **Cost:** a residual particle costs ~160x (D=1) to ~330x (D=2) an SMC history here,
+  almost all in the 16 backward rays (7 groups, polynomial source, whole geometry in
+  the fast groups).
+- **Variance:** no gain per history either. The inner-ray noise in phi~(x) is
+  multiplied by M too: E|w| = 0.90 at K = 16 against r/q = 0.53 for the exact residual,
+  and E[w^2] / E|w|^2 = 1.65-2.7 for every proposal tried (mixture, volume, emission,
+  cell residual), so E[w^2] ~ 1.4 vs SMC's 1.0.
+- D=1 total fission is 2.3 sigma below SMC (D=2 agrees); not yet investigated.
+
+**Conclusion.** Everything in the residual is multiplied by M: the trial's
+representation error, the quadrature noise in Q~, and the per-point noise of the
+residual evaluation. A streaming-exact trial needs all three below 1/M, and its
+pointwise residual needs K backward rays per particle whose noise also scales with M.
+On the 9x9 lattice (M ~ 30) the best trial is ~250x short of SMC's FOM on total
+fission; C5G7 case D has M ~ 336 and the rod-withdrawn transient phase will be
+higher.
+
+## 19. Polynomial trials end to end on the C5G7 pin (2026-10-18)
+
+`examples/rmc/basis_study/rmc_fom.py` (logs `log_rmc_fom_{on,off}.txt`): trial = the
+projection of the S_N reference (n=3, 2048 directions) onto energy x angle x space (the
+stagnation point of the iteration); residual particles drawn in proportion to |r| from
+its fine-grid table (volume + face jumps), weight sign(r) ||r||; one analog multigroup
+kernel for RMC and SMC (reflective x, y; vacuum z); fuel fission rate in 10 axial bins;
+5e4 histories; FOM = 1 / (rel^2 t) over sampling + transport (table build excluded).
+
+- Checks: table norms equal the screening's r/q; RMC vs SMC means: rms 0.94 sigma over
+  200 runs (max 3.3).
+- Cost: a residual particle costs ~1.5x an SMC history (vs 160-330x for the
+  streaming-exact trial with inner rays). Building the table costs 2-9 s per trial
+  (2-7x the particle time at 5e4), and grows with the fine grid.
+- FOM / SMC ~ 0.35 (q/r)^2 across all 200 runs (median; 0.23-0.47 without fission).
+- Best, fission on (M = 43): J128p1 cg2 r/q 4.25 -> FOM 0.021x; J32p1 cg2 0.014-0.019x.
+  Fission off (M = 10): J128p1 cg2 r/q 1.13 -> 0.26-0.30x; J32p1 cg2 0.21-0.26x.
+- Energy: the 7 groups (exact in multigroup) are best; 2 bins with a linear term
+  (B2-E1) doubles r/q, constant bins are much worse.
+- Angle saturates (J32p1 -> J128p1: 4.73 -> 4.25); the residual is spatial (3x3 cells
+  per pin, 2 cm axial). Parity needs r/q <~ 0.6 with fission (~7x lower) on the pin,
+  and M ~ 336 on the 25x25 lattice raises that need ~8x. Refining the trial mesh could
+  not be tested here (a finer reference does not fit in 8 GB).
+
+## 20. 3D CE pin: local trials fail on angle; the streaming-exact trial wins (2026-10-29)
+
+`examples/rmc/lc3d/` (`run_pin.py` local trials, `run_sx.py` streaming-exact). Math and
+tables: `writeups/cartesian_3d/streaming_exact_ce.tex`. Pin cell 3x3x4 trial cells,
+reflective x/y, vacuum z, 1-10 eV window, fuel-rod synthetic nuclides (0.1 K data, energies x 10^4: really 0.1-1 meV, smooth, no resonances), no fission.
+
+**Local trials (LC2, DG2) with octant-constant coefficients fail:**
+- LC2 (72,576 unknowns) diverged ~10x per iteration at 5e5 histories; iteration-0
+  coefficients have median SNR ~1. Truncated SVD stops the blow-up but the floor is ~0.6.
+- Cause: angle. In the 2D screen, sharing coefficients by quadrant takes LC2 from
+  0.017 (per direction) to 2.33 (DG2 0.032 -> 0.38). Resolving angle multiplies the
+  unknowns. This is the same lesson as section 19.
+
+**Streaming-exact trial, iterative and MC-projected:** psi~ = T^-1(q/4pi + Q~), with
+Q~ an isotropic Legendre emission per cell x bin.
+- r = K psi~ - Q~ is volume only; psi~ comes from a backward ray (exact polynomial
+  segments, unbiased roulette).
+- Update: Q~ += Pi r + Pi K dpsi. Pi K dpsi comes from MC/DC `flux-xyz` moments on
+  600 fine E' bins and an analytic elastic kernel.
+- No deterministic solve: the rays only evaluate fixed basis functions.
+- Converges in 1-2 iterations; unbiased (rms z 0.83-0.88 vs SMC over 108-216 bins).
+- **FOM vs SMC 26x** (p=1, G=3, 3 iterations at 2e4, passes 4 x 2e5, K psi~ log-
+  stratified in E', 4-8 rays). Uniform E' sampling gave 10x; 2e5-history iterations
+  gave 1.6x (iteration cost).
+- Floor ~0.05, 80% in water. It is insensitive to p (1 -> 2), G (3 -> 6) and
+  iteration histories; cell-wise P1 in angle absorbs 13%, P1+P2 20%, space-quadratic only the fuel part.
+- Cost per pass particle ~2.5x an SMC history (rays ~11 us + transport ~19 us).
+- Rays are short here. NOTES section 18's 160-330x came from multigroup fast groups
+  that crossed a whole lattice; ray cost must be re-measured for fast, near-critical
+  or time-dependent problems.
+
+**Real CE data (same pin, `LC3D_DATA=real`):** ENDF/B-VIII.1 at 293.6 K, window
+12-120 eV, above MC/DC's free-gas threshold. U-238 resonances at 20.9-116.9 eV; fuel
+Sigma_t 0.41-294 /cm; MC/DC's tabulated COM cosine pdfs are used in K psi~.
+- Unbiased throughout (rms z 0.96-1.03).
+- Energy bins: 3 geometric give floor 0.31; 13 resonance-aligned give 0.22 and
+  FOM 1.9x; 18 bins at +-3% around each resonance give 0.21 and FOM 4.3x (546 bins;
+  the FOM depends on the binning).
+- MC/DC tally cost: with one batch, every history updates the statistics of every
+  tally bin. The 3000-bin moment tally cost 412 us per particle; setting
+  `history_based_statistics = False` and reading the raw score sums gives 47 us, with
+  bit-identical answers.
+- Floor ~0.20 with quadrature noise removed: 65% in water, flat in energy (a P1 fit in
+  angle absorbs 37% of it); 35% in fuel within +-3% of the resonances.
+- Open (decides viability): M here is small (fission is born above the window and
+  killed). With fission feedback (M ~ 40-300, sections 17-18) the eps*M floor would
+  grow proportionally. Next decisive test: the same pin with fission feedback (full
+  energy range with a free-gas K psi~, or fission re-injected into the window).
+
+**Fission feedback sweep (`LC3D_DATA=fission`, decisive):** the same real 293.6 K cross
+sections as synthetic target-at-rest nuclides, with a constant nu and a fission spectrum
+uniform on the 12-120 eV window, so fission feeds back inside the window
+(`calibrate_nu.py`: f = 0.046 fissions per neutron born, M0 = 2.3). The K psi~ fission
+term is isotropic chi(E)/4pi int nu Sigma_f phi~; the projection kernel gets the matching
+term. Setup: 18 resonance bins, p = 1, 5 x 5e4 iteration histories, 4 x 1e5 passes.
+
+| nu | k_s | M | iterations | floor r/q | rms z (max) | FOM/SMC |
+|---|---|---|---|---|---|---|
+| 0 | 0 | 2.3 | converge | 0.21 | 1.02 (3.41) | 1.3 (4 passes: noisy per-bin sd) |
+| 10.8 | 0.5 | 4.6 | stall ~0.85 | 0.86 | 1.06 (3.94) | 0.22 |
+| 17.3 | 0.8 | 11.5 | diverge 0.97 -> 4.6 | 6.2 | 1.29 (6.79) | ~0 |
+| 19.5 | 0.9 | 23 | diverge 1 -> 7.9e6 | 9e8 | 2.91 (3.30), unreliable | 0.07 |
+
+- eps = (r/q)/M grows with M (9% -> 19% -> 54%): projection noise grows with M. At
+  k_s >= 0.8 the noise added per iteration exceeds the residual (noise feedback), as
+  in section 17. Needs MC/DC `active_bank_buffer` raised (large nu stacks
+  secondaries).
+- Variance law check (section 20 runs, rms over bins / median bin): per-history
+  variance ratio / ((r/q)^2 / 0.35) = 0.77-1.85 / 0.32-0.84, for r/q from 0.056 to 6.2.
+  So 0.35/(r/q)^2 holds within ~2x; it is conservative for typical bins.
+- Timing rule (2026-10-29): RMC FOM counts only the RMC process (iterations, trial
+  integral, passes). SMC is timed by MC/DC's `runtime/simulation`; precomputable data
+  (kernel tables) and preparation are excluded on both sides. With that, the real
+  18-bin case is 3.2x and the synthetic case 31x.
+- Literature checked this session (see writeups/photon/literature_floor.md for the
+  earlier survey, which already covers Vermaak and Morel 2022, the residual MC defect
+  of an S_n solution and error estimation): Bolding's dissertation (TAMU 2017), and
+  NSE and M&C papers: HOLO moves absorption-reemission and scattering out of the
+  MC. The high-order solve is a pure absorber (M ~ 1), so ECMC works there. Dolence
+  et al. 2026 (arXiv 2602.03621): deterministic backward-characteristic MOC with an
+  optical-depth cutoff closing a low-order system, which already covers the
+  streaming-exact high-order idea in deterministic form.

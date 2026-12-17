@@ -70,3 +70,24 @@ the table generators exclude unversioned historical records rather than mixing
 the two methods in one Pareto comparison.
 The separate `../streaming_source` prototype measures actual randomized estimators
 and total-cost FOM on a prespecified 3D matrix.
+
+## C5G7 multigroup problems
+
+`c5g7.py` builds a 7-group problem from MC/DC's `examples/c5g7/MGXS-C5G7-TD.h5`
+(uo2 fuel in a water pin cell; Sigma_t = capture + scatter + fission; isotropic
+transport-corrected scattering; steady prompt + delayed fission emission as an isotropic
+l = 0 transfer). Energy bins have unit width, so T is the plain group transfer. The
+source is uniform in the fuel, fastest group. Cases: `c5g7-pin-fission`,
+`c5g7-pin-nofission` (fission as capture), `c5g7-lattice-fission` (3 x 3 pins, source
+in the centre pin). Reflective in x and y, vacuum in z (20 cm, 10 trial cells).
+
+    python run.py c5g7-pin-fission 1 --both --mode=numba   # polynomial and streaming-exact
+    python run.py c5g7-pin-fission 1 5 --both --quick --mode=numba   # refinement check, tol 1e-4
+    BASIS_QUADRATURE=8,16,8 python run.py ...              # quadrature check
+    python c5g7_results.py                                 # -> c5g7_results.md
+
+With upscatter and fission feedback the reference (`sn3d._solve_coupled`) iterates all
+groups at once with a global multigroup rebalance; its stopping change bounds the source
+imbalance of the reference (about M x tol relative to ||q||), not the distance to the
+exact solution. The streaming inverse accelerates the lagged reflective fluxes
+(Anderson), which otherwise converge only algebraically. Results: `c5g7_results.md`.

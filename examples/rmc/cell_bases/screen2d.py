@@ -36,6 +36,10 @@ from numba import njit
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 RCOND = None  # least-squares cutoff (truncated SVD); --rcond
+QUAD = None  # --quad L: coefficients shared by the directions of a quadrant, times P_l(t), l <= L,
+#              t in [-1, 1] the angle within the quadrant (the 3D code's per-octant coefficients)
+MODES = None  # --modes r: coefficients shared by all directions, times r global angular modes
+#               V_k(Omega) (left singular vectors of the reference psi[d, x]): low-rank trial
 FACE_LOG = []  # (contribution, axis, direction, i, j) of the last floor_local call
 
 # ======================================================================================
@@ -282,6 +286,37 @@ def floor_local(kind, p, prob, ref, K, ux, uy, w, coarse=None):
             X, Y = np.meshgrid(xc[sl[0]], xc[sl[1]], indexing="ij")
             x0, x1, y0, y1 = I * H, (I + 1) * H, Jc * H, (Jc + 1) * H
             s_cell = sig[I * nf, Jc * nf]
+            if QUAD is not None or MODES is not None:
+                if MODES is not None:
+                    groups = [np.arange(nd)]
+
+                    def afac(d):
+                        return list(MODES[d])
+                else:
+                    th = np.arctan2(uy, ux)
+                    quad = np.floor((th + math.pi) / (0.5 * math.pi)).astype(int).clip(0, 3)
+                    tq = 2.0 * ((th + math.pi) / (0.5 * math.pi) - quad) - 1.0
+                    groups = [np.nonzero(quad == qd)[0] for qd in range(4)]
+
+                    def afac(d):
+                        return [leg(l, tq[d]) for l in range(QUAD + 1)]
+                for ds in groups:
+                    rows_B, rows_L, tgt = [], [], []
+                    for d in ds:
+                        Bf, LBf = basis(kind, p, X.ravel(), Y.ravel(), x0, x1, y0, y1, ux[d],
+                                        uy[d], s_cell, None)
+                        Pl = afac(d)
+                        rows_B.append(np.concatenate([Pl[l] * Bf for l in range(len(Pl))]))
+                        rows_L.append(np.concatenate([Pl[l] * LBf for l in range(len(Pl))]))
+                        tgt.append(psi[d][sl].ravel())
+                    Bq = np.concatenate(rows_B, axis=1)  # (nb (L+1), points x dirs)
+                    coef, *_ = np.linalg.lstsq(Bq.T, np.concatenate(tgt), rcond=RCOND)
+                    for n_, d in enumerate(ds):
+                        trial[d][sl] = (coef @ rows_B[n_]).reshape(nf, nf)
+                        Lpsi[d][sl] = (coef @ rows_L[n_]).reshape(nf, nf)
+                        fits[(I, Jc, d)] = ("quad", coef, afac(d))
+                    nb = Bq.shape[0]
+                continue
             for d in range(nd):
                 shape = None
                 if coarse is not None:
@@ -299,8 +334,12 @@ def floor_local(kind, p, prob, ref, K, ux, uy, w, coarse=None):
     vol = float(np.sum(np.abs(r_vol) * w[:, None, None]) * h * h)
 
     def value(I, Jc, d, X, Y):
-        coef, shape = fits[(I, Jc, d)]
         x0, x1, y0, y1 = I * H, (I + 1) * H, Jc * H, (Jc + 1) * H
+        if isinstance(fits[(I, Jc, d)][0], str):
+            _, coef, Pl = fits[(I, Jc, d)]
+            Bf, _ = basis(kind, p, X, Y, x0, x1, y0, y1, ux[d], uy[d], sig[I * nf, Jc * nf], None)
+            return coef @ np.concatenate([Pl[l] * Bf for l in range(len(Pl))])
+        coef, shape = fits[(I, Jc, d)]
         Bf, _ = basis(kind, p, X, Y, x0, x1, y0, y1, ux[d], uy[d], sig[I * nf, Jc * nf], shape)
         return coef @ Bf
 
@@ -415,10 +454,14 @@ def main():
     ap.add_argument("--rcond", type=float, default=None)
     ap.add_argument("--bases", default="DG0,DG1,DG2,ENR1,ENR2,LC1,LC2,SHAPE0,SHAPE00")
     ap.add_argument("--sx", type=int, default=1)
+    ap.add_argument("--quad", type=int, default=None)
+    ap.add_argument("--modes", type=int, default=None)
     ap.add_argument("--out", default="screen2d.json")
     args = ap.parse_args()
     global RCOND
     RCOND = args.rcond
+    global QUAD
+    QUAD = args.quad
     wanted = set(args.bases.split(","))
     ux, uy, w = directions(args.dirs)
     results = {}
@@ -427,6 +470,13 @@ def main():
         L, sig, c, q, boundary = prob
         t = time.perf_counter()
         psi, phi, it = solve_sn(L, sig, c, q, boundary, ux, uy, w)
+        global MODES
+        if args.modes:
+            U, sv, _ = np.linalg.svd(psi.reshape(len(ux), -1), full_matrices=False)
+            MODES = U[:, :args.modes]
+            print(f"  angular modes: {args.modes}; relative L2 error of the rank-{args.modes} "
+                  f"reference {math.sqrt((sv[args.modes:] ** 2).sum() / (sv ** 2).sum()):.2e}",
+                  flush=True)
         h = L / args.fine
         M = float(np.sum(sig * phi) * h * h / (np.sum(q) * h * h))
         print(f"== {name}: reference {it} source iterations ({time.perf_counter() - t:.1f}s), "

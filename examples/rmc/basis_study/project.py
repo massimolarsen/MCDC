@@ -219,7 +219,7 @@ class Study:
         Bt = ang.B.T  # (F, D)
         for g in range(self.G - 1, -1, -1):
             s_lm = np.zeros((V.shape[0], len(self.degree)))
-            for gp in range(g, self.G):
+            for gp in range(self.G):  # all sources: downscatter, upscatter, fission
                 Tl = self.T[self.material, :, gp, g][:, self.degree]
                 if np.any(Tl):
                     s_lm += Tl * moments[gp]
@@ -237,6 +237,21 @@ class Study:
             faces += self._face_residual(basis, C, ang, axis, nE)
         unknowns = self._unknowns(basis) * ang.F * nE
         return volume / self.q_norm, faces / self.q_norm, unknowns
+
+    def collision_norm(self):
+        """M = ||K psi||_1 / ||q||_1 of the reference: K = in-scatter plus fission emission."""
+        n_lm = len(self.degree)
+        Yw = (self.Y * self.w).T
+        moments = np.stack([self.psi[g].astype(np.float64) @ Yw for g in range(self.G)])
+        total = 0.0
+        for g in range(self.G):
+            S = np.zeros((moments.shape[1], n_lm))
+            for gp in range(self.G):
+                S += self.T[self.material, :, gp, g][:, self.degree] * moments[gp]
+            S /= self.dE[g]
+            weight = self.fine_volume[:, None] * self.w[None, :] * self.dE[g]
+            total += np.sum(np.abs(S @ self.Y) * weight)
+        return total / self.q_norm
 
     def _unknowns(self, basis):
         """Spatial unknowns per coarse cell (nodes per cell for continuous bases)."""
@@ -294,7 +309,7 @@ class Study:
 # ======================================================================================
 
 
-def streaming_exact(study, energy, N, spatial):
+def streaming_exact(study, energy, N, spatial, tol=1e-5):
     """
     ||r||_1 / ||q||_1 for the trial function psi~ = T^-1 (q + Pi S psi), T = Omega.grad +
     Sigma_t (no scattering), with Pi the projection of the reference scattering source
@@ -318,7 +333,7 @@ def streaming_exact(study, energy, N, spatial):
     moments = np.stack([s.psi[g].astype(np.float64) @ Yw for g in range(s.G)])
     S = np.zeros_like(moments)
     for g in range(s.G):
-        for gp in range(g, s.G):
+        for gp in range(s.G):
             S[g] += s.T[s.material, :, gp, g][:, s.degree] * moments[gp]
         S[g] /= s.dE[g]
     # Projection: keep degrees <= N, energy bins, spatial basis
@@ -351,12 +366,12 @@ def streaming_exact(study, energy, N, spatial):
     for g in range(s.G - 1, -1, -1):
         psi_e = transport_only(problem, (s.mu, s.phi, s.w),
                                s.q[:, g, None] + (S[g] - e[g]) @ s.Y,
-                               s.Sigma_t[s.material, g])
+                               s.Sigma_t[s.material, g], tol=tol)
         t_moments[g] = psi_e @ Yw
     norm_e = norm_r = 0.0
     for g in range(s.G):
         St = np.zeros((e.shape[1], n_lm))
-        for gp in range(g, s.G):
+        for gp in range(s.G):
             St += s.T[s.material, :, gp, g][:, s.degree] * t_moments[gp]
         St /= s.dE[g]
         weight = s.fine_volume[:, None] * s.w[None, :] * s.dE[g]
