@@ -75,6 +75,11 @@ def condensed_interactions(
     particle["E"] = E - energy_loss
     interaction_data["energy_deposition"] += energy_loss * particle["w"]
 
+    # Stopped within the step, so there is no direction left to scatter
+    if particle["E"] <= 0.0:
+        particle["alive"] = False
+        return
+
     X0 = material["radiation_length"]
 
     # Angular scattering according to MCS theory
@@ -124,8 +129,9 @@ def sample_mcs_angle(E, distance, density, X0, particle_container):
     if sigma < 0.0:
         negative_sigma_error(sigma)
 
-    # Sample theta from the Highland distribution; phi uniformly from (0, 2pi)
-    theta = abs(sigma * sample_normal(particle_container))
+    # Highland's sigma is the width in one projected plane. The space angle combines
+    # two independent planes, which gives a Rayleigh distribution.
+    theta = sigma * math.sqrt(-2.0 * math.log(1.0 - rng.lcg(particle_container)))
     phi = 2.0 * np.pi * rng.lcg(particle_container)
 
     return phi, theta
@@ -141,10 +147,11 @@ def highland_lynch_dahl_sigma(E, distance, density, X0):
     # Highland formula, modified by Lynch & Dahl
     radiation_distance_fraction = density * distance / X0
     sigma = (
-        (13.6e6 / p * beta)
+        13.6e6
+        / (beta * p)
         * z
         * math.sqrt(radiation_distance_fraction)
-        * (1 + 0.088 * math.log10(radiation_distance_fraction))
+        * (1 + 0.088 * math.log10(radiation_distance_fraction / beta**2))
     )
     sigma = abs(sigma)
 
