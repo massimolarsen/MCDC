@@ -9,7 +9,7 @@ from mcdc.object_.tools.visualize_geometry_trimesh import visualize_simulation
 # Set materials
 fuel = mcdc.Material(
     name="Fuel",
-    nuclide_composition={
+    number_density={
         "U235": 0.0005581658948833916,
         "U238": 0.022404594715383263,
         "O16": 0.045831301393656466,
@@ -18,7 +18,7 @@ fuel = mcdc.Material(
 
 water = mcdc.Material(
     name="Water",
-    nuclide_composition={
+    number_density={
         "B10": 0.0001357003217727274,
         "H1": 0.0684556951587359,
         "O16": 0.032785655643293984,

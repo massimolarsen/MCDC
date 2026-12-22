@@ -7,12 +7,12 @@ from mcdc.object_.tools.visualize_geometry_trimesh import visualizer_3d
 # Materials (Continuous-Energy)
 # =============================================================================
 # Defined by nuclide composition for continuous-energy lookup
-#silicon  = mcdc.Material(name="Silicon", nuclide_composition={"Si28": 1.0})
-#aluminum = mcdc.Material(name="Aluminum", nuclide_composition={"Al27": 1.0})
-silicon  = mcdc.Material(name="Silicon", nuclide_composition={"Si28": 1.0})
-aluminum = mcdc.Material(name="Aluminum", nuclide_composition={"H1": 1.0})
+#silicon  = mcdc.Material(name="Silicon", number_density={"Si28": 1.0})
+#aluminum = mcdc.Material(name="Aluminum", number_density={"Al27": 1.0})
+silicon  = mcdc.Material(name="Silicon", number_density={"Si28": 1.0})
+aluminum = mcdc.Material(name="Aluminum", number_density={"H1": 1.0})
 # Vacuum modeled as low-density Hydrogen as per original input logic
-vacuum   = mcdc.Material(name="Vacuum", nuclide_composition={"H1": 0.0})
+vacuum   = mcdc.Material(name="Vacuum", number_density={"H1": 0.0})
 
 # =============================================================================
 # Geometry / Surfaces (cm conversion: 1 um = 1e-4 cm)

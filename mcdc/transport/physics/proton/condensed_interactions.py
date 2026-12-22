@@ -1,13 +1,20 @@
+import math
 import numpy as np
+import numba as nb
 from numba import njit
 
 ####
 
 import mcdc.mcdc_get as mcdc_get
 import mcdc.transport.rng as rng
+import mcdc.config as config
+import mcdc.numba_types as type_
+import mcdc.transport.util as util
+import mcdc.transport.linalg as linalg
 
 from mcdc.constant import INF, PROTON_CUTOFF_ENERGY, PROTON_MASS
 from mcdc.transport.distribution import sample_normal
+from mcdc.transport.data import evaluate_data_clamped
 
 
 @njit
@@ -58,7 +65,7 @@ def condensed_interactions(
     energy_straggling_variance = 0.1569 * density * z_over_a * distance
     # Convert to units of eV^2
     energy_straggling_variance *= (1e6) ** 2
-    energy_straggling_modifier = np.sqrt(energy_straggling_variance) * sample_normal(
+    energy_straggling_modifier = math.sqrt(energy_straggling_variance) * sample_normal(
         particle_container
     )
     energy_loss += energy_straggling_modifier
@@ -71,11 +78,43 @@ def condensed_interactions(
     X0 = material["radiation_length"]
 
     # Angular scattering according to MCS theory
-    phi, theta = sample_mcs_angle(particle["E"], distance, density, X0, particle_container)
+    phi, theta = sample_mcs_angle(
+        particle["E"], distance, density, X0, particle_container
+    )
 
     rotate_direction(particle, phi, theta)
 
     return
+
+
+def negative_sigma_error(sigma):
+    raise ValueError(f"negative sigma = {sigma}")
+
+
+@nb.extending.overload(negative_sigma_error, target="cpu")
+def nse_cpu_overload(sigma):
+    def impl(sigma):
+        raise ValueError(f"negative sigma = {sigma}")
+
+    return impl
+
+
+@nb.extending.overload(negative_sigma_error, target="gpu")
+def nse_cuda_overload(sigma):
+    def impl(sigma):
+        pass
+
+    return impl
+
+
+if config.ROCM_AVAILABLE:
+
+    @nb.extending.overload(negative_sigma_error, target="hip")
+    def nse_rocm_overload(sigma):
+        def impl(sigma):
+            pass
+
+        return impl
 
 
 @njit
@@ -83,10 +122,10 @@ def sample_mcs_angle(E, distance, density, X0, particle_container):
     sigma = highland_lynch_dahl_sigma(E, distance, density, X0)
 
     if sigma < 0.0:
-        raise ValueError(f"negative sigma = {sigma}")
+        negative_sigma_error(sigma)
 
     # Sample theta from the Highland distribution; phi uniformly from (0, 2pi)
-    theta = np.abs(sigma * sample_normal(particle_container))
+    theta = abs(sigma * sample_normal(particle_container))
     phi = 2.0 * np.pi * rng.lcg(particle_container)
 
     return phi, theta
@@ -94,7 +133,7 @@ def sample_mcs_angle(E, distance, density, X0, particle_container):
 
 @njit
 def highland_lynch_dahl_sigma(E, distance, density, X0):
-    p = np.sqrt(E * (E + 2.0 * PROTON_MASS))
+    p = math.sqrt(E * (E + 2.0 * PROTON_MASS))
     beta = p / (E + PROTON_MASS)
     z = 1  # Incident particle is a proton, Z=1
 
@@ -104,16 +143,13 @@ def highland_lynch_dahl_sigma(E, distance, density, X0):
     sigma = (
         (13.6e6 / p * beta)
         * z
-        * np.sqrt(radiation_distance_fraction)
-        * (1 + 0.088 * np.log10(radiation_distance_fraction))
+        * math.sqrt(radiation_distance_fraction)
+        * (1 + 0.088 * math.log10(radiation_distance_fraction))
     )
-    sigma = np.abs(sigma)
+    sigma = abs(sigma)
 
     if sigma < 0.0:
-        print(f"radiation_distance_fraction = {radiation_distance_fraction}")
-        print(f"p = {p}, beta = {beta}, z = {z}")
-        print(f"density = {density}, distance = {distance}")
-        raise ValueError(f"negative sigma = {sigma}")
+        negative_sigma_error(sigma)
 
     return sigma
 
@@ -136,14 +172,34 @@ def rotate_direction(particle, phi, theta):
     sin_phi = np.sin(phi)
 
     # Build local perpendicular axes
-    d = np.array([ux, uy, uz])
-    perp = np.array([1.0, 0.0, 0.0]) if abs(ux) < 0.9 else np.array([0.0, 1.0, 0.0])
-    u = np.cross(d, perp)
-    u /= np.linalg.norm(u)
-    v = np.cross(d, u)
+    d = util.local_array(3, type_.float64)
+    d[0] = ux
+    d[1] = uy
+    d[2] = uz
 
-    d_new = cos_theta * d + sin_theta * cos_phi * u + sin_theta * sin_phi * v
-    d_new /= np.linalg.norm(d_new)
+    perp = util.local_array(3, type_.float64)
+    if abs(ux) < 0.9:
+        perp[0] = 1.0
+        perp[1] = 0.0
+        perp[2] = 0.0
+    else:
+        perp[0] = 0.0
+        perp[1] = 1.0
+        perp[2] = 0.0
+
+    u = util.local_array(3, type_.float64)
+    v = util.local_array(3, type_.float64)
+
+    linalg.cross(u, d, perp)
+    linalg.normalize(u)
+    linalg.cross(v, d, u)
+
+    d_new = util.local_array(3, type_.float64)
+    for i in range(3):
+        d_new[i] = (
+            cos_theta * d[i] + sin_theta * cos_phi * u[i] + sin_theta * sin_phi * v[i]
+        )
+    linalg.normalize(d_new)
 
     particle["ux"] = d_new[0]
     particle["uy"] = d_new[1]
@@ -182,18 +238,14 @@ def material_stopping_power(particle_container, simulation, data):
         density += nuclide_density_gcm3
 
         # Weight per-nuclide quantities by partial density; normalized below
+        element = simulation["elements"][nuclide["element_ID"]]
         weighted_z_over_a += (
-            nuclide_density_gcm3 * nuclide["atomic_number"] / nuclide["mass_number"]
+            nuclide_density_gcm3 * element["atomic_number"] / nuclide["mass_number"]
         )
         if not material["stopping_power_provided"]:
-            dedx_values = mcdc_get.nuclide.stopping_power_all(nuclide, data)
-            dedx_energies = mcdc_get.nuclide.stopping_power_energy_grid_all(
-                nuclide, data
-            )
-
-            # TODO: replace np.interp with a non-numpy function??
-            dedx = np.interp(E / 1e6, dedx_energies, dedx_values)
-            weighted_stopping_power += nuclide_density_gcm3 * dedx * 1e6
+            table = simulation["data"][nuclide["stopping_power_ID"]]
+            dedx = evaluate_data_clamped(E, table, simulation, data)
+            weighted_stopping_power += nuclide_density_gcm3 * dedx
 
     if density <= 0.0:
         return 0.0, 0.0, 0.0
@@ -202,10 +254,7 @@ def material_stopping_power(particle_container, simulation, data):
     z_over_a = weighted_z_over_a / density
 
     if material["stopping_power_provided"]:
-        dedx_values = mcdc_get.material.stopping_power_all(material, data)
-        dedx_energies = mcdc_get.material.stopping_power_energy_grid_all(material, data)
-
-        dedx = np.interp(E / 1e6, dedx_energies, dedx_values)
-        stopping_power = dedx * 1e6
+        table = simulation["data"][material["stopping_power_ID"]]
+        stopping_power = evaluate_data_clamped(E, table, simulation, data)
 
     return stopping_power, density, z_over_a

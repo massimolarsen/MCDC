@@ -19,8 +19,8 @@ MU_BINS = np.array([-1.0e-3, 1.0e-3])
 AZI_BINS = np.array([-1.0e-3, 1.0e-3])
 SURFACE_MESH = (1, 1)
 
-vacuum = mcdc.Material(name="Vacuum", nuclide_composition={"Si28": 0.0})
-silicon = mcdc.Material(name="Silicon", nuclide_composition={"Si28": 1.0})
+vacuum = mcdc.Material(name="Vacuum", number_density={"Si28": 0.0})
+silicon = mcdc.Material(name="Silicon", number_density={"Si28": 1.0})
 
 world = box_region(
     mcdc,

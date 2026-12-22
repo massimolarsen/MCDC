@@ -1,4 +1,3 @@
-import importlib.metadata
 from pathlib import Path
 
 import h5py
@@ -37,7 +36,9 @@ def generate_output(mcdc, data, simulationPy, no_tally_output=False):
     file = h5py.File(output_path, "w")
 
     # Version
-    file["version"] = importlib.metadata.version("mcdc")
+    version = file.create_dataset("version", data=simulationPy.version)
+    version.attrs["git_commit"] = simulationPy.git_commit
+    version.attrs["git_commit_time"] = simulationPy.git_commit_time
 
     # Settings
     create_object_dataset(file, "settings", simulationPy.settings)
@@ -142,6 +143,7 @@ def create_runtime_dataset(file, mcdc):
     for name in [
         "total",
         "preparation",
+        "data_loading",
         "simulation",
         "output",
         "bank_management",
@@ -239,6 +241,8 @@ def create_tally_dataset(file, mcdc, data):
         mesh_filtered_tally = None
         if tally["sub_type"] == TALLY_TRACKLENGTH:
             mesh_filtered_tally = mcdc["tracklength_tallies"][tally["sub_ID"]]
+        elif tally["sub_type"] == TALLY_SURFACE_CROSSING:
+            mesh_filtered_tally = mcdc["surface_crossing_tallies"][tally["sub_ID"]]
         elif tally["sub_type"] == TALLY_INTERACTION:
             mesh_filtered_tally = mcdc["interaction_tallies"][tally["sub_ID"]]
 

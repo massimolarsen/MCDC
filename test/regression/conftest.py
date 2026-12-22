@@ -1,7 +1,7 @@
 import fnmatch
+import os
 import subprocess
 import sys
-import warnings
 from pathlib import Path
 
 import h5py
@@ -10,6 +10,10 @@ import pytest
 
 REGRESSION_DIR = Path(__file__).parent
 REGRESSION_DATA_NAME = "mcdc-regression_test_data"
+REGRESSION_DATA_REPOSITORY = (
+    "https://github.com/mcdc-project/mcdc-regression_test_data.git"
+)
+REGRESSION_DATA_REVISION = "398d4aa75b5be482bcccd11858bcece5fd683901"
 RELATIVE_TOLERANCE = 1e-6
 ABSOLUTE_TOLERANCE = 1e-14
 NON_TEST_DIRS = {"__pycache__", REGRESSION_DATA_NAME}
@@ -19,7 +23,9 @@ def regression_cases():
     return sorted(
         path
         for path in REGRESSION_DIR.iterdir()
-        if path.is_dir() and path.name not in NON_TEST_DIRS
+        if path.is_dir()
+        and path.name not in NON_TEST_DIRS
+        and (path / "input.py").is_file()
     )
 
 
@@ -58,34 +64,60 @@ def pytest_generate_tests(metafunc):
 
 @pytest.fixture(scope="session")
 def regression_data():
+    """Check out the exact regression-data revision required by this source tree."""
+    lock_path = REGRESSION_DIR / f"{REGRESSION_DATA_NAME}.lock"
+    with open(lock_path, "w") as lock:
+        if os.name == "posix":
+            import fcntl
+
+            fcntl.flock(lock, fcntl.LOCK_EX)
+        return checkout_regression_data()
+
+
+def checkout_regression_data():
     data_path = REGRESSION_DIR / REGRESSION_DATA_NAME
     if data_path.is_dir():
         result = subprocess.run(
-            ["git", "pull"],
-            cwd=data_path,
+            ["git", "rev-parse", "HEAD"], cwd=data_path, capture_output=True, text=True
+        )
+        if result.returncode == 0 and result.stdout.strip() == REGRESSION_DATA_REVISION:
+            return data_path
+    else:
+        result = subprocess.run(
+            [
+                "git",
+                "clone",
+                "--no-checkout",
+                "--depth=1",
+                REGRESSION_DATA_REPOSITORY,
+                REGRESSION_DATA_NAME,
+            ],
+            cwd=REGRESSION_DIR,
             capture_output=True,
             text=True,
         )
-        # An out-of-date clone is still usable (e.g. when running offline), so warn
-        # rather than skip.
         if result.returncode != 0:
-            warnings.warn(
-                "Could not update regression data repository.\n"
+            pytest.skip(
+                "Could not clone regression data repository.\n"
                 + format_subprocess_output(result.stdout, result.stderr)
             )
-        return data_path
 
-    result = subprocess.run(
-        ["git", "clone", f"https://github.com/mcdc-project/{REGRESSION_DATA_NAME}.git"],
-        cwd=REGRESSION_DIR,
-        capture_output=True,
-        text=True,
-    )
-    if result.returncode != 0:
-        pytest.skip(
-            "Could not clone regression data repository.\n"
-            + format_subprocess_output(result.stdout, result.stderr)
-        )
+    for command in (
+        [
+            "git",
+            "fetch",
+            "--depth=1",
+            REGRESSION_DATA_REPOSITORY,
+            REGRESSION_DATA_REVISION,
+        ],
+        ["git", "checkout", "--detach", REGRESSION_DATA_REVISION],
+    ):
+        result = subprocess.run(command, cwd=data_path, capture_output=True, text=True)
+        if result.returncode != 0:
+            pytest.fail(
+                "Could not check out the required regression data revision.\n"
+                + format_subprocess_output(result.stdout, result.stderr)
+            )
     return data_path
 
 
@@ -139,7 +171,7 @@ def build_command(config):
 
     state = ""
     if target == "gpu":
-        state = "--gpu_state_storage=managed"
+        state = f"--gpu_state_storage={config.getoption('--gpu_state_storage')}"
         mode = "numba"
 
     command = [

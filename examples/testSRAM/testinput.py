@@ -5,14 +5,14 @@ from mcdc.object_.tools.visualize_geometry_trimesh import visualizer_3d
 
 silicon = mcdc.Material(
     name="SV",
-    nuclide_composition={
+    number_density={
         "Si28": 1.0,
     }
 )
 
 void = mcdc.Material(
     name="Silicon",
-    nuclide_composition={
+    number_density={
         "H1": 0.0,
     }
 )

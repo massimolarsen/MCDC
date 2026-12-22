@@ -6,14 +6,14 @@ from mcdc.object_.tools.visualize_geometry_trimesh import geo_viewer_3d
 # -----------------------------------------------------------------------------
 # Materials
 # -----------------------------------------------------------------------------
-mat_sv = mcdc.Material(name="SV", nuclide_composition={"Si28": 1.0})
-mat_a = mcdc.Material(name="MatA", nuclide_composition={"Si28": 1.0})
-mat_b = mcdc.Material(name="MatB", nuclide_composition={"Si28": 1.0})
-mat_c = mcdc.Material(name="MatC", nuclide_composition={"Si28": 1.0})
-mat_d = mcdc.Material(name="MatD", nuclide_composition={"Si28": 1.0})
-mat_e = mcdc.Material(name="MatE", nuclide_composition={"Si28": 1.0})
-mat_f = mcdc.Material(name="MatF", nuclide_composition={"Si28": 1.0})
-mat_void = mcdc.Material(name="Void", nuclide_composition={"H1": 0.0})
+mat_sv = mcdc.Material(name="SV", number_density={"Si28": 1.0})
+mat_a = mcdc.Material(name="MatA", number_density={"Si28": 1.0})
+mat_b = mcdc.Material(name="MatB", number_density={"Si28": 1.0})
+mat_c = mcdc.Material(name="MatC", number_density={"Si28": 1.0})
+mat_d = mcdc.Material(name="MatD", number_density={"Si28": 1.0})
+mat_e = mcdc.Material(name="MatE", number_density={"Si28": 1.0})
+mat_f = mcdc.Material(name="MatF", number_density={"Si28": 1.0})
+mat_void = mcdc.Material(name="Void", number_density={"H1": 0.0})
 
 
 # -----------------------------------------------------------------------------

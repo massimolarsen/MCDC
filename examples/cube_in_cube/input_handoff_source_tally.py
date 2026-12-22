@@ -44,11 +44,11 @@ def box_region(name, x_span_cm, y_span_cm, z_span_cm, boundary="none"):
 
 
 # Keep nuclides consistent with available local CE library.
-vacuum = mcdc.Material(name="Vacuum", nuclide_composition={"Si28": 0.0})
-aluminum = mcdc.Material(name="Aluminum", nuclide_composition={"Si28": 0.06022694744})
+vacuum = mcdc.Material(name="Vacuum", number_density={"Si28": 0.0})
+aluminum = mcdc.Material(name="Aluminum", number_density={"Si28": 0.06022694744})
 fr4 = mcdc.Material(
     name="FR4",
-    nuclide_composition={
+    number_density={
         "O16": 0.02843711896,
         "Si28": 0.00992531514,
     },

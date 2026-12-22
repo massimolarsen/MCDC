@@ -5,24 +5,25 @@ import numba as nb
 from numba import njit
 from typing import Sequence
 
+from mcdc.transport.linalg import make_direction_basis
+
 from mcdc.constant import (
     PARTICLE_ANY,
-    PARTICLE_NEUTRON,
-    PARTICLE_ELECTRON,
-    PARTICLE_PROTON,
+    PARTICLE_TYPE_NAME_PAIRS,
+    INTERPOLATION_HISTOGRAM,
+    INTERPOLATION_LINEAR,
+    INTERPOLATION_SEMILOGX,
+    INTERPOLATION_SEMILOGY,
 )
 
 
 @njit
 def particle_name(particle_type):
     """Return the name of a particle type."""
-    if particle_type == PARTICLE_NEUTRON:
-        return "neutron"
-    elif particle_type == PARTICLE_ELECTRON:
-        return "electron"
-    elif particle_type == PARTICLE_PROTON:
-        return "proton"
-    elif particle_type == PARTICLE_ANY:
+    for code, name in PARTICLE_TYPE_NAME_PAIRS:
+        if particle_type == code:
+            return name
+    if particle_type == PARTICLE_ANY:
         return "any particle"
     return f"unknown particle type {particle_type}"
 
@@ -117,6 +118,23 @@ def find_bin_with_rules(value, grid, epsilon, go_lower):
 
 
 @njit
+def searchsorted_right(grid, value):
+    """
+    Return the index of the first element of `grid` greater than `value`, or
+    len(grid) if there is none: np.searchsorted(grid, value, side="right")
+    for a sorted `grid`.
+
+    NumPy's version does not compile for AMD GPUs (Numba's HIP target).
+    """
+    if len(grid) == 0 or grid[-1] <= value:
+        return len(grid)
+    # Ties go to the upper bin, so a value equal to grid[k] gives k + 1
+    tolerance = 0.0
+    go_lower = False
+    return find_bin_with_rules(value, grid, tolerance, go_lower) + 1
+
+
+@njit
 def find_bin(value, grid):
     tolerance = 0.0
     go_lower = True
@@ -168,6 +186,42 @@ def log_interpolation(x, x1, x2, y1, y2):
     return y1 * (x / x1) ** m
 
 
+@njit
+def interpolate(x, x0, x1, y0, y1, law):
+    """Evaluate one segment using its interpolation law."""
+    if law == INTERPOLATION_HISTOGRAM or x0 == x1:
+        return histogram_interpolation(x, x0, x1, y0, y1)
+    if law == INTERPOLATION_LINEAR:
+        return linear_interpolation(x, x0, x1, y0, y1)
+    if law == INTERPOLATION_SEMILOGX:
+        return semilogx_interpolation(x, x0, x1, y0, y1)
+    if law == INTERPOLATION_SEMILOGY:
+        return semilogy_interpolation(x, x0, x1, y0, y1)
+    return log_interpolation(x, x0, x1, y0, y1)
+
+
+@njit
+def integrate_segment(x, x0, x1, y0, y1, law):
+    """Integrate an interpolated density from x0 to x within one segment."""
+    width = x - x0
+    if law == INTERPOLATION_HISTOGRAM:
+        return y0 * width
+    if law == INTERPOLATION_LINEAR:
+        return width * (y0 + 0.5 * (y1 - y0) * width / (x1 - x0))
+    if law == INTERPOLATION_SEMILOGX:
+        slope = (y1 - y0) / math.log(x1 / x0)
+        return y0 * width + slope * (x * math.log(x / x0) - width)
+    if law == INTERPOLATION_SEMILOGY:
+        slope = math.log(y1 / y0) / (x1 - x0)
+        if abs(slope * width) < 1.0e-12:
+            return y0 * width
+        return y0 * math.expm1(slope * width) / slope
+    power = math.log(y1 / y0) / math.log(x1 / x0) + 1.0
+    if abs(power) < 1.0e-12:
+        return y0 * x0 * math.log(x / x0)
+    return y0 * x0 * math.expm1(power * math.log(x / x0)) / power
+
+
 # ======================================================================================
 # Angle conversion utilities
 # ======================================================================================
@@ -215,42 +269,6 @@ def calculate_angles(particle_container, polar_reference):
     return mu, azimuthal
 
 
-@njit
-def make_direction_basis(px, py, pz):
-    """Define the azimuthal basis for a normalized polar reference.
-
-    Parameters
-    ----------
-    px, py, pz : float
-        Components of a normalized polar reference vector.
-
-    Returns
-    -------
-    e1x, e1y, e1z, e2x, e2y, e2z : float
-        Components of the zero-azimuth and pi/2-azimuth basis vectors.
-
-    Notes
-    -----
-    When the reference has a nonzero XY projection, e1 is normalized Z
-    cross reference and e2 is reference cross e1. At either exact Z pole,
-    e1 is positive X and e2 is positive Y. The basis is orthonormal and
-    transverse in all cases; (e1, e2, reference) is left-handed at negative Z.
-    """
-    r = math.hypot(px, py)
-    if r == 0.0:
-        return 1.0, 0.0, 0.0, 0.0, 1.0, 0.0
-
-    cx = px / r
-    cy = py / r
-    e1x = -cy
-    e1y = cx
-    e1z = 0.0
-    e2x = -pz * cx
-    e2y = -pz * cy
-    e2z = r
-    return e1x, e1y, e1z, e2x, e2y, e2z
-
-
 # ======================================================================================
 # Framework utilities
 # ======================================================================================
@@ -258,6 +276,10 @@ def make_direction_basis(px, py, pz):
 
 @njit
 def atomic_add(array, idx, value):
+    """
+    For GPU support, update the atomic_add implementation in
+    mcdc/code_factory/gpu/transport/util.py as well.
+    """
     result = array[idx]
     array[idx] += value
     return result
@@ -265,10 +287,18 @@ def atomic_add(array, idx, value):
 
 @njit
 def local_array(shape, dtype):
+    """
+    For GPU support, update the local_array implementation in
+    mcdc/code_factory/gpu/transport/util.py as well.
+    """
     return np.zeros(shape, dtype=dtype)
 
 
 def access_simulation(program):
+    """
+    For GPU support, update access_simulation_gpu_overload in
+    mcdc/code_factory/gpu/program_builder.py as well.
+    """
     return program
 
 

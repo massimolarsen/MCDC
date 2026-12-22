@@ -15,9 +15,8 @@ import mcdc.transport.util as util
 
 from mcdc.constant import (
     EVENT_TIME_CENSUS,
-    ANGLE_DISTRIBUTED,
-    ANGLE_ENERGY_CORRELATED,
-    ANGLE_ISOTROPIC,
+    DISTRIBUTION_NONE,
+    DISTRIBUTION_ISOTROPIC,
     BOLTZMANN_K,
     THERMAL_THRESHOLD_FACTOR,
     LIGHT_SPEED,
@@ -31,31 +30,23 @@ from mcdc.constant import (
     PROTON_REACTION_CAPTURE,
     PROTON_REACTION_INELASTIC_SCATTERING,
     REFERENCE_FRAME_COM,
-    PARTICLE_ELECTRON,
-    PARTICLE_NEUTRON,
     PARTICLE_PROTON,
-    # PARTICLE_DEUTERON,
-    # PARTICLE_TRITON,
-    # PARTICLE_HE3,
-    # PARTICLE_ALPHA,
-    # PARTICLE_HEAVY,
+    PARTICLE_ANY,
     PROTON_CUTOFF_ENERGY,
 )
-from mcdc.transport.data import evaluate_data
+from mcdc.transport.physics.cross_species_production import produce_cross_species
 from mcdc.transport.distribution import (
     sample_correlated_distribution_with_scale,
     sample_distribution_with_scale,
     sample_distribution,
-    sample_isotropic_cosine,
-    sample_isotropic_direction,
-    sample_multi_table,
-    sample_kalbach_mann,
 )
 from mcdc.transport.physics.util import (
     evaluate_proton_xs_energy_grid,
+    relativistic_energy_from_speed,
     scatter_direction,
 )
-from mcdc.transport.util import find_bin, linear_interpolation
+from mcdc.transport.util import linear_interpolation
+from mcdc.transport.data import evaluate_data
 
 # ======================================================================================
 # Particle attributes
@@ -72,10 +63,7 @@ def particle_speed(particle_container):
 
 @njit
 def particle_energy_from_speed(speed):
-    beta = speed / LIGHT_SPEED
-    gamma = 1.0 / math.sqrt(1.0 - beta * beta)
-    mass = PROTON_MASS
-    return mass * (gamma - 1.0)
+    return relativistic_energy_from_speed(speed, PROTON_MASS)
 
 
 # ======================================================================================
@@ -115,57 +103,13 @@ def total_micro_xs(reaction_type, E, nuclide, data):
         xs0 = mcdc_get.nuclide.proton_elastic_xs(idx, nuclide, data)
         xs1 = mcdc_get.nuclide.proton_elastic_xs(idx + 1, nuclide, data)
 
-        # total_elastic_scattering_xs = 0
-        # # Get total elastic scattering xs for all possible elastic scattering rxns
-        # for i in range(nuclide["N_proton_elastic_scattering_reaction"]):
-        #     reaction_ID = int(
-        #         mcdc_get.nuclide.proton_elastic_scattering_reaction_IDs(i, nuclide, data)
-        #     )
-        #     reaction = simulation["proton_elastic_scattering_reactions"][reaction_ID]
-        #     reaction_base_ID = reaction["parent_ID"]
-        #     reaction_base = simulation["proton_reactions"][reaction_base_ID]
-        #     xs = reaction_micro_xs(E, reaction_base, nuclide, data)
-        #     total_elastic_scattering_xs += xs
-
-        # return total_elastic_scattering_xs
-
     elif reaction_type == PROTON_REACTION_INELASTIC_SCATTERING:
         xs0 = mcdc_get.nuclide.proton_inelastic_xs(idx, nuclide, data)
         xs1 = mcdc_get.nuclide.proton_inelastic_xs(idx + 1, nuclide, data)
 
-        # print(f'all inelastic xs = {mcdc_get.nuclide.proton_inelastic_xs_all(nuclide, data)}')
-        # print(f'idx = {idx}, xs0 = {xs0}, xs1 = {xs1}')
-        # raise ValueError("stop")
-
-        # total_inelastic_scattering_xs = 0
-        # # Get total inelastic scattering xs for all possible inelastic scattering rxns
-        # for i in range(nuclide["N_proton_inelastic_scattering_reaction"]):
-        #     reaction_ID = int(
-        #         mcdc_get.nuclide.proton_inelastic_scattering_reaction_IDs(i, nuclide, data)
-        #     )
-        #     reaction = simulation["proton_inelastic_scattering_reactions"][reaction_ID]
-        #     reaction_base_ID = reaction["parent_ID"]
-        #     reaction_base = simulation["proton_reactions"][reaction_base_ID]
-        #     xs = reaction_micro_xs(E, reaction_base, nuclide, data)
-        #     total_inelastic_scattering_xs += xs
-
-        # return total_inelastic_scattering_xs
     elif reaction_type == PROTON_REACTION_CAPTURE:
         xs0 = mcdc_get.nuclide.proton_capture_xs(idx, nuclide, data)
         xs1 = mcdc_get.nuclide.proton_capture_xs(idx + 1, nuclide, data)
-        # total_capture_xs = 0
-        # # Get total capture xs for all possible capture rxns
-        # for i in range(nuclide["N_proton_capture_reaction"]):
-        #     reaction_ID = int(
-        #         mcdc_get.nuclide.proton_capture_reaction_IDs(i, nuclide, data)
-        #     )
-        #     reaction = simulation["proton_capture_reactions"][reaction_ID]
-        #     reaction_base_ID = reaction["parent_ID"]
-        #     reaction_base = simulation["proton_reactions"][reaction_base_ID]
-        #     xs = reaction_micro_xs(E, reaction_base, nuclide, data)
-        #     total_capture_xs += xs
-
-        # return total_capture_xs
 
     else:
         # Should be unreachable
@@ -247,6 +191,7 @@ def collision(particle_container, interaction_data_container, program, data):
 
     # Elastic scattering
     total = sigma_elastic
+
     if xi < total:
         # Sample the actual reaction from the group
         total -= sigma_elastic
@@ -257,9 +202,6 @@ def collision(particle_container, interaction_data_container, program, data):
                 )
             )
             reaction = simulation["proton_reactions"][reaction_ID]
-            # reaction = simulation["proton_elastic_scattering_reactions"][reaction_ID]
-            # reaction_base_ID = reaction["parent_ID"]
-            # reaction_base = simulation["proton_reactions"][reaction_base_ID]
             total += reaction_micro_xs(E, reaction, nuclide, data)
 
             # Execute the reaction
@@ -276,7 +218,6 @@ def collision(particle_container, interaction_data_container, program, data):
 
     # Capture
     if not simulation["technique"]["implicit_capture"]["active"]:
-        # print(f'particle being captured')
         sigma_capture = total_micro_xs(PROTON_REACTION_CAPTURE, E, nuclide, data)
         total += sigma_capture
         if xi < total:
@@ -297,7 +238,7 @@ def collision(particle_container, interaction_data_container, program, data):
                     particle_container,
                     interaction_data_container,
                     nuclide,
-                    simulation,
+                    program,
                     data,
                 )
 
@@ -315,7 +256,6 @@ def collision(particle_container, interaction_data_container, program, data):
             reaction = simulation["proton_reactions"][reaction_ID]
             xs = reaction_micro_xs(E, reaction, nuclide, data)
             total += xs
-
             # Execute the reaction
             if xi < total:
                 inelastic_scattering(
@@ -334,21 +274,41 @@ def collision(particle_container, interaction_data_container, program, data):
 # ======================================================================================
 
 
-# TODO: add secondaries from capture rxns
 @njit
 def capture(
-    reaction, particle_container, interaction_data_container, nuclide, simulation, data
+    reaction, particle_container, interaction_data_container, nuclide, program, data
 ):
+    simulation = util.access_simulation(program)
     particle = particle_container[0]
     interaction_data = interaction_data_container[0]
+    sub_ID = reaction["sub_ID"]
+    capture = simulation["proton_capture_reactions"][sub_ID]
 
-    # Terminate the particle
+    # Particle attributes
+    E = particle["E"]
+    ux = particle["ux"]
+    uy = particle["uy"]
+    uz = particle["uz"]
+
+    # Terminate the proton
     particle["alive"] = False
 
     # Energy deposition
     E = particle["E"]
-    q_value = reaction["q_value"] * 1e6
+    q_value = reaction["q_value"]
     interaction_data["energy_deposition"] += (E + q_value) * particle["w"]
+
+    # ==================================================================================
+    # Sample cross-species SECONDARY PARTICLES
+    # ==================================================================================
+    produce_cross_species(
+        reaction,
+        nuclide["atomic_weight_ratio"],
+        particle_container,
+        interaction_data_container,
+        program,
+        data,
+    )
 
 
 # ======================================================================================
@@ -502,7 +462,6 @@ def sample_nucleus_velocity(A, temperature, particle_container):
 # ======================================================================================
 
 
-# TODO: make inelastic scattering actually produce secondaries
 @njit
 def inelastic_scattering(
     reaction, particle_container, interaction_data_container, nuclide, program, data
@@ -519,21 +478,28 @@ def inelastic_scattering(
     uy = particle["uy"]
     uz = particle["uz"]
 
-    # Kill the incident proton
+    # Terminate the proton
     particle["alive"] = False
 
     # Q-value energy available
-    q_value = reaction["q_value"] * 1e6
+    q_value = reaction["q_value"]
     interaction_data["energy_deposition"] += (E + q_value) * particle["w"]
 
     # ===========================================================================
     # Sample outgoing proton
     # ===========================================================================
 
-    # Number of outgoing protons and spectra
-    N_proton = inelastic_scattering["multiplicity"]
-    N_spectrum = inelastic_scattering["N_spectrum"]
-    use_all_spectrum = N_proton == N_spectrum
+    # Sample the outgoing-proton count from its mean multiplicity.
+    multiplicity_data = simulation["data"][inelastic_scattering["multiplicity_data_ID"]]
+    mean_multiplicity = evaluate_data(E, multiplicity_data, simulation, data)
+    N_proton = int(math.floor(mean_multiplicity))
+    fractional_multiplicity = mean_multiplicity - N_proton
+    if (
+        fractional_multiplicity > 0.0
+        and rng.lcg(particle_container) < fractional_multiplicity
+    ):
+        N_proton += 1
+    spectrum = simulation["distributions"][inelastic_scattering["spectrum_ID"]]
 
     # Set up secondary particle container
     particle_container_new = util.local_array(1, type_.particle_data)
@@ -548,63 +514,35 @@ def inelastic_scattering(
         # Sample angle (if not energy-correlated)
         # ==============================================================================
 
-        angle_type = inelastic_scattering["angle_type"]
-        if angle_type == ANGLE_ENERGY_CORRELATED:
-            pass
-        elif angle_type == ANGLE_ISOTROPIC:
-            mu = sample_isotropic_cosine(particle_container_new)
-        elif angle_type == ANGLE_DISTRIBUTED:
-            mu_distribution = simulation["distributions"][inelastic_scattering["mu_ID"]]
-            mu = sample_distribution(
-                E, mu_distribution, particle_container, simulation, data
-            )
-            # mu = sample_multi_table(
-            #     E, particle_container, mu_distribution, simulation, data
-            # )
+        mu_distribution = simulation["distributions"][inelastic_scattering["mu_ID"]]
+        if mu_distribution["sub_type"] != DISTRIBUTION_NONE:
+            if mu_distribution["sub_type"] == DISTRIBUTION_ISOTROPIC:
+                mu = sample_distribution(
+                    E, mu_distribution, particle_container_new, simulation, data
+                )
+            else:
+                mu = sample_distribution(
+                    E, mu_distribution, particle_container, simulation, data
+                )
 
         # ==============================================================================
         # Sample energy (also angle if correlated)
         # ==============================================================================
 
-        # Get energy spectrum
-        if use_all_spectrum:
-            ID = int(
-                mcdc_get.proton_inelastic_scattering_reaction.energy_spectrum_IDs(
-                    n, inelastic_scattering, data
-                )
-            )
-            spectrum_base = simulation["distributions"][ID]
-        else:
-            offset = inelastic_scattering["spectrum_probability_grid_offset"]
-            length = inelastic_scattering["spectrum_probability_grid_length"]
-            probability_grid = data[offset : offset + length]
-            probability_idx = find_bin(E, probability_grid)
-            xi = rng.lcg(particle_container_new)
-            total = 0.0
-            for j in range(N_spectrum):
-                probability = (
-                    mcdc_get.proton_inelastic_scattering_reaction.spectrum_probability(
-                        probability_idx, j, inelastic_scattering, data
-                    )
-                )
-                total += probability
-                if xi < total:
-                    ID = int(
-                        mcdc_get.proton_inelastic_scattering_reaction.energy_spectrum_IDs(
-                            j, inelastic_scattering, data
-                        )
-                    )
-                    spectrum_base = simulation["distributions"][ID]
-                    break
-
         # Sample energy
-        if not angle_type == ANGLE_ENERGY_CORRELATED:
+        if mu_distribution["sub_type"] != DISTRIBUTION_NONE:
             E_new = sample_distribution_with_scale(
-                E, spectrum_base, particle_container_new, simulation, data
+                E, spectrum, particle_container_new, simulation, data
             )
         else:
             E_new, mu = sample_correlated_distribution_with_scale(
-                E, spectrum_base, particle_container_new, simulation, data
+                E,
+                spectrum,
+                particle_container_new,
+                simulation,
+                data,
+                nuclide["atomic_weight_ratio"] * NEUTRON_MASS / PROTON_MASS,
+                reaction["q_value"],
             )
 
         # ==============================================================================
@@ -656,95 +594,14 @@ def inelastic_scattering(
     # Sample cross-species SECONDARY PARTICLES
     # ==================================================================================
 
-    for i in range(reaction["N_secondary_product"]):
-        product_ID = int(
-            mcdc_get.proton_reaction.secondary_product_IDs(i, reaction, data)
-        )
-        product = simulation["secondary_products"][product_ID]
-
-        # The primary proton above is sampled from the reaction's primary
-        # energy-angle distribution. Do not create it a second time here.
-        if product["particle_type"] == PARTICLE_PROTON:
-            continue
-
-        # Get the product count
-        #   Multiplicity is represented by yield rather than repeated product entries.
-        yield_data = simulation["data"][product["production_yield_ID"]]
-        production_yield = evaluate_data(E, yield_data, simulation, data)
-        N_product = int(math.floor(production_yield + rng.lcg(particle_container)))
-
-        # Get the spectrum
-        spectrum_ID = mcdc_get.secondary_product.energy_spectrum_IDs(0, product, data)
-        spectrum = simulation["distributions"][spectrum_ID]
-
-        # Create the products
-        for _ in range(N_product):
-            particle_container_new = util.local_array(1, type_.particle_data)
-            particle_module.copy_as_child(particle_container_new, particle_container)
-
-            # Sample energy and angle
-            if product["angle_type"] == ANGLE_ENERGY_CORRELATED:
-                E_new, mu = sample_correlated_distribution_with_scale(
-                    E,
-                    spectrum,
-                    particle_container_new,
-                    simulation,
-                    data,
-                )
-            else:
-                E_new = sample_distribution_with_scale(
-                    E,
-                    spectrum,
-                    particle_container_new,
-                    simulation,
-                    data,
-                )
-                if product["angle_type"] == ANGLE_ISOTROPIC:
-                    mu = sample_isotropic_cosine(particle_container_new)
-                else:
-                    mu_distribution = simulation["distributions"][product["mu_ID"]]
-                    mu = sample_distribution(
-                        E, mu_distribution, particle_container_new, simulation, data
-                    )
-
-            # Frame transformation
-            if product["reference_frame"] == REFERENCE_FRAME_COM:
-                A = nuclide["atomic_weight_ratio"]
-                E_COM = E_new
-                E_new = (
-                    E_COM
-                    + (E + 2.0 * mu * (A + 1.0) * math.sqrt(E * E_COM)) / (A + 1.0) ** 2
-                )
-                mu = mu * math.sqrt(E_COM / E_new) + math.sqrt(E / E_new) / (A + 1.0)
-
-            azi = 2.0 * PI * rng.lcg(particle_container_new)
-            ux_new, uy_new, uz_new = scatter_direction(ux, uy, uz, mu, azi)
-            product_type = product["particle_type"]
-
-            # Bank the new particle
-            if product_type in (PARTICLE_NEUTRON, PARTICLE_ELECTRON):
-                particle_new = particle_container_new[0]
-                particle_new["ux"] = ux_new
-                particle_new["uy"] = uy_new
-                particle_new["uz"] = uz_new
-                particle_new["E"] = E_new
-                particle_new["particle_type"] = product_type
-
-                interaction_data["energy_deposition"] -= E_new * particle_new["w"]
-
-                if particle["event"] & EVENT_TIME_CENSUS:
-                    particle_bank_module.bank_census_particle(
-                        particle_container_new, program
-                    )
-                else:
-                    particle_bank_module.bank_active_particle(
-                        particle_container_new, program
-                    )
-            else:
-                # Deuterons, tritons, He3, alphas, and heavier products are
-                # retained in the data model but locally deposited for now.
-                # Their energy is already included in the reaction balance.
-                continue
+    produce_cross_species(
+        reaction,
+        nuclide["atomic_weight_ratio"],
+        particle_container,
+        interaction_data_container,
+        program,
+        data,
+    )
 
 
 # No fission for protons

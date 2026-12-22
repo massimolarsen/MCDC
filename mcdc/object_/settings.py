@@ -103,7 +103,8 @@ class ParticleTransportSettings(MCDCBase):
     #: Whether this particle species is enabled.
     active: bool = False
     #: Request lower-energy outgoing particles to be transported first.
-    #: Defaults to ``True`` for electrons and ``False`` for neutrons and protons.
+    #: Defaults to ``True`` for electrons and ``False`` for neutrons,
+    #: protons and photons.
     prioritize_low_energy: bool = False
 
 
@@ -153,6 +154,9 @@ class Settings(MCDCBase):
     geant4_max_workers: int = 1
     geant4_n_threads: int = 1
     geant4_payload_dir: str = ""
+    #: Number of contiguous chunks used to reduce each tally across MPI ranks.
+    #: The default is ``1``. Small tallies use at most one chunk per bin.
+    tally_reduction_chunks: int = 1
 
     # Time census
     N_census: int = 1
@@ -188,6 +192,9 @@ class Settings(MCDCBase):
     )
 
     proton_transport: ParticleTransportSettings = field(
+        default_factory=ParticleTransportSettings
+    )
+    photon_transport: ParticleTransportSettings = field(
         default_factory=ParticleTransportSettings
     )
 
@@ -314,21 +321,11 @@ class Settings(MCDCBase):
         # Gyration radius setup
         if gyration_radius is not None:
             self.use_gyration_radius = True
-            if gyration_radius == "all":
-                self.gyration_radius_type = GYRATION_RADIUS_ALL
-            elif gyration_radius == "infinite-x":
-                self.gyration_radius_type = GYRATION_RADIUS_INFINITE_X
-            elif gyration_radius == "infinite-y":
-                self.gyration_radius_type = GYRATION_RADIUS_INFINITE_Y
-            elif gyration_radius == "infinite-z":
-                self.gyration_radius_type = GYRATION_RADIUS_INFINITE_Z
-            elif gyration_radius == "only-x":
-                self.gyration_radius_type = GYRATION_RADIUS_ONLY_X
-            elif gyration_radius == "only-y":
-                self.gyration_radius_type = GYRATION_RADIUS_ONLY_Y
-            elif gyration_radius == "only-z":
-                self.gyration_radius_type = GYRATION_RADIUS_ONLY_Z
-            else:
+            try:
+                self.gyration_radius_type = GYRATION_RADIUS_TYPE_BY_NAME[
+                    gyration_radius
+                ]
+            except (KeyError, TypeError):
                 print_error("Unknown gyration radius type")
 
     def set_source_file(self, source_file_name: str) -> None:

@@ -14,13 +14,13 @@ from mcdc.object_.tools.visualize_geometry_trimesh import geo_viewer_3d
 # --------------------------------------------------------------------------------------
 # Materials
 # --------------------------------------------------------------------------------------
-mat_a = mcdc.Material(name="MoverA", nuclide_composition={"H1": 1.0})
-mat_b = mcdc.Material(name="MoverB", nuclide_composition={"H1": 1.0})
-mat_c = mcdc.Material(name="MoverC", nuclide_composition={"H1": 1.0})
-mat_d = mcdc.Material(name="MoverD", nuclide_composition={"H1": 1.0})
-mat_e = mcdc.Material(name="MoverE", nuclide_composition={"H1": 1.0})
-mat_bg = mcdc.Material(name="Coolant", nuclide_composition={"H1": 2.0, "O16": 1.0})
-mat_void = mcdc.Material(name="Void", nuclide_composition={"H1": 0.0})
+mat_a = mcdc.Material(name="MoverA", number_density={"H1": 1.0})
+mat_b = mcdc.Material(name="MoverB", number_density={"H1": 1.0})
+mat_c = mcdc.Material(name="MoverC", number_density={"H1": 1.0})
+mat_d = mcdc.Material(name="MoverD", number_density={"H1": 1.0})
+mat_e = mcdc.Material(name="MoverE", number_density={"H1": 1.0})
+mat_bg = mcdc.Material(name="Coolant", number_density={"H1": 2.0, "O16": 1.0})
+mat_void = mcdc.Material(name="Void", number_density={"H1": 0.0})
 
 # --------------------------------------------------------------------------------------
 # World and core

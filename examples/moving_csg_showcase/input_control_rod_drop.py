@@ -11,12 +11,12 @@ from mcdc.object_.tools.visualize_geometry_trimesh import geo_viewer_3d
 # Materials (visualization-focused placeholders)
 fuel = mcdc.Material(
     name="Fuel (UO2)",
-    nuclide_composition={"H1": 0.04, "H1": 0.96, "H1": 2.0},
+    number_density={"H1": 0.04, "H1": 0.96, "H1": 2.0},
 )
-guide = mcdc.Material(name="Guide Tube", nuclide_composition={"H1": 1.0})
-coolant = mcdc.Material(name="Coolant", nuclide_composition={"H1": 2.0, "H1": 1.0})
-control_rod = mcdc.Material(name="Control Rod", nuclide_composition={"H1": 1.0})
-void = mcdc.Material(name="Void", nuclide_composition={"H1": 0.0})
+guide = mcdc.Material(name="Guide Tube", number_density={"H1": 1.0})
+coolant = mcdc.Material(name="Coolant", number_density={"H1": 2.0, "H1": 1.0})
+control_rod = mcdc.Material(name="Control Rod", number_density={"H1": 1.0})
+void = mcdc.Material(name="Void", number_density={"H1": 0.0})
 
 # --------------------------------------------------------------------------------------
 # Global container

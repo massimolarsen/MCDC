@@ -179,6 +179,10 @@ def eigenvalue_simulation(simulation_container, data):
 
 @njit
 def source_loop(seed, simulation, data):
+    """
+    For GPU support, update source_loop in mcdc/code_factory/gpu/transport/simulation.py.
+    Its make_work callback in mcdc/code_factory/gpu/program_builder.py assigns source histories.
+    """
     # Progress bar indicator
     N_prog = 0
 
@@ -249,6 +253,10 @@ def generate_source_particle(work_start, idx_work, seed, program, data):
 
 @njit
 def exhaust_active_bank(simulation, data):
+    """
+    For GPU support, mirror active-bank scheduling changes in
+    mcdc/code_factory/gpu/transport/particle_bank.py (bank_active_particle).
+    """
     particle_container = util.local_array(1, type_.particle)
     particle = particle_container[0]
 
@@ -283,6 +291,10 @@ def source_closeout(simulation, idx_work, N_prog, data):
 
 @njit
 def particle_loop(particle_container, simulation, data):
+    """
+    For GPU support, update the step callback in mcdc/code_factory/gpu/program_builder.py
+    when changing what runs before the first step or when a particle takes another step.
+    """
     particle = particle_container[0]
 
     # Apply techniques
@@ -493,6 +505,7 @@ def condensed_interactions(particle_container, distance, simulation, data):
 
     interaction_data_container = util.local_array(1, type_.interaction_data)
     interaction_data_container[0]["energy_deposition"] = 0.0
+    interaction_data_container[0]["cell_ID"] = particle["cell_ID"]
 
     # Preserve the state before condensed interactions for tally filters.
     particle_module.copy(
@@ -504,9 +517,7 @@ def condensed_interactions(particle_container, distance, simulation, data):
     )
 
     # Score the condensed contribution at the step endpoint.
-    score_interaction_tallies(
-        particle_container, interaction_data_container, simulation, data
-    )
+    score_interaction_tallies(interaction_data_container, simulation, data)
 
     # Deflection can turn the particle back into the incident region.
     if particle["alive"] and particle["surface_ID"] >= 0:
@@ -522,9 +533,11 @@ def condensed_interactions(particle_container, distance, simulation, data):
 def collision(particle_container, program, data):
     """Perform a discrete collision and score its interaction contribution."""
     simulation = util.access_simulation(program)
+    particle = particle_container[0]
 
     interaction_data_container = util.local_array(1, type_.interaction_data)
     interaction_data_container[0]["energy_deposition"] = 0.0
+    interaction_data_container[0]["cell_ID"] = particle["cell_ID"]
 
     # Preserve the incident state before the discrete collision.
     particle_module.copy(
@@ -533,9 +546,7 @@ def collision(particle_container, program, data):
 
     physics.collision(particle_container, interaction_data_container, program, data)
 
-    score_interaction_tallies(
-        particle_container, interaction_data_container, simulation, data
-    )
+    score_interaction_tallies(interaction_data_container, simulation, data)
 
 
 @njit
@@ -623,7 +634,7 @@ def apply_techniques(particle_container, program, data):
     particle = particle_container[0]
 
     # Weight windows
-    if simulation["technique"]["weight_windows"]["active"]:
+    if technique.get_weight_window_object(particle_container, program)["active"]:
         technique.weight_windows(particle_container, program, data)
         if not particle["alive"]:
             return
@@ -654,14 +665,12 @@ def score_tracklength_tallies(particle_container, distance, simulation, data):
 
 
 @njit
-def score_interaction_tallies(
-    particle_container, interaction_data_container, simulation, data
-):
-    """Score interaction contributions in the incident cell."""
-    particle = particle_container[0]
+def score_interaction_tallies(interaction_data_container, simulation, data):
+    """Score interaction contributions using the saved incident cell and state."""
+    interaction_data = interaction_data_container[0]
 
     if simulation["cycle_active"]:
-        cell = simulation["cells"][particle["cell_ID"]]
+        cell = simulation["cells"][interaction_data["cell_ID"]]
         for i in range(cell["N_interaction_tally"]):
             tally_ID = mcdc_get.cell.interaction_tally_IDs(i, cell, data)
             tally = simulation["tallies"][tally_ID]

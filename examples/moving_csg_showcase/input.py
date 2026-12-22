@@ -10,10 +10,10 @@ from mcdc.object_.tools.visualize_geometry_trimesh import geo_viewer_3d
 # trimesh-based 3D viewer with slider + keyboard stepping.
 
 # Materials (lightweight CE placeholders for visualization)
-mat_pod = mcdc.Material(name="Pod", nuclide_composition={"Si28": 1.0})
-mat_blob = mcdc.Material(name="Blob", nuclide_composition={"H1": 1.0})
-mat_block = mcdc.Material(name="Block", nuclide_composition={"H1": 1.0})
-mat_void = mcdc.Material(name="Void", nuclide_composition={"H1": 0.0})
+mat_pod = mcdc.Material(name="Pod", number_density={"Si28": 1.0})
+mat_blob = mcdc.Material(name="Blob", number_density={"H1": 1.0})
+mat_block = mcdc.Material(name="Block", number_density={"H1": 1.0})
+mat_void = mcdc.Material(name="Void", number_density={"H1": 0.0})
 
 # --------------------------------------------------------------------------------------
 # World box

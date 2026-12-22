@@ -68,7 +68,7 @@ def build_vacuum_handoff_model(
     source_y_span_cm=(-0.75, 0.75),
     source_z_span_cm=(-0.75, 0.75),
 ):
-    vacuum = mcdc.Material(name="Vacuum", nuclide_composition={"Si28": 0.0})
+    vacuum = mcdc.Material(name="Vacuum", number_density={"Si28": 0.0})
 
     world = box_region(
         mcdc,
@@ -102,13 +102,13 @@ def build_vacuum_handoff_model(
 
 
 def build_cube_in_cube_model(mcdc, handoff_bank=False):
-    vacuum = mcdc.Material(name="Vacuum", nuclide_composition={"Si28": 0.0})
+    vacuum = mcdc.Material(name="Vacuum", number_density={"Si28": 0.0})
     aluminum = mcdc.Material(
-        name="Aluminum", nuclide_composition={"Si28": 0.06022694744}
+        name="Aluminum", number_density={"Si28": 0.06022694744}
     )
     fr4 = mcdc.Material(
         name="FR4",
-        nuclide_composition={
+        number_density={
             "O16": 0.02843711896,
             "Si28": 0.00992531514,
         },

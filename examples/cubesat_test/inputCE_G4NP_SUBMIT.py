@@ -40,7 +40,7 @@ XS_TEMPERATURE_K = 300.0
 m_al7075 = mcdc.Material(
     name="Al7075",
     temperature=XS_TEMPERATURE_K,
-    nuclide_composition={
+    number_density={
         "Al27": 0.056445980580537,
         "Zn64": 0.0013235134207385,
         "Mg24": 0.0021165961369498,
@@ -51,7 +51,7 @@ m_al7075 = mcdc.Material(
 m_al6061 = mcdc.Material(
     name="Al6061",
     temperature=XS_TEMPERATURE_K,
-    nuclide_composition={
+    number_density={
         "Al27": 0.059057360465045,
         "Mg24": 0.00081349602416576,
         "Si28": 0.00046494828605733,
@@ -61,7 +61,7 @@ m_al6061 = mcdc.Material(
 m_epoxy = mcdc.Material(
     name="FR4_proxy",
     temperature=XS_TEMPERATURE_K,
-    nuclide_composition={
+    number_density={
         "Si28": 0.01115014871193,
         "O16": 0.036149980092044,
         "C12": 0.01698996461915,
@@ -72,13 +72,13 @@ m_epoxy = mcdc.Material(
 m_silicon = mcdc.Material(
     name="Silicon",
     temperature=XS_TEMPERATURE_K,
-    nuclide_composition={"Si28": 0.050132618436459},
+    number_density={"Si28": 0.050132618436459},
 )
 # LiCoO2 proxy, rho=5.05 g/cm3, wt%: 6.661 Li-7, 60.551 Co-59, 32.788 O-16.
 m_licoo2 = mcdc.Material(
     name="LiCoO2_proxy",
     temperature=XS_TEMPERATURE_K,
-    nuclide_composition={
+    number_density={
         "Li7": 0.028874848294873,
         "Co59": 0.031246477802075,
         "O16": 0.062341083116754,
@@ -88,14 +88,14 @@ m_licoo2 = mcdc.Material(
 m_copper = mcdc.Material(
     name="Copper",
     temperature=XS_TEMPERATURE_K,
-    nuclide_composition={
+    number_density={
         "Cu63": 0.058716830763647,
         "Cu65": 0.026195433536638,
     },
 )
 # Void, rho=0.0 g/cm3, wt%: 100 void.
 m_void = mcdc.Material(
-    name="Void", temperature=XS_TEMPERATURE_K, nuclide_composition={"Si28": 0.0}
+    name="Void", temperature=XS_TEMPERATURE_K, number_density={"Si28": 0.0}
 )
 
 # =============================================================================

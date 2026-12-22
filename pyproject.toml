@@ -66,6 +66,7 @@ dev = [
   "pre-commit<5",
   "pyright<1.2",
   "pytest<10",
+  "tqdm<5",
 ]
 
 docs = [
@@ -89,11 +90,14 @@ Issues = "https://github.com/mcdc-project/mcdc/issues"
 [tool.hatch.version]
 source = "vcs"
 
+[tool.hatch.build.hooks.custom]
+
 [tool.black]
 target-version = ["py311", "py312", "py313", "py314"]
 force-exclude = '''
 (
-  mcdc/numba_types\.py
+  ACEtk/
+  | mcdc/numba_types\.py
   | mcdc/mcdc_get/
   | mcdc/mcdc_set/
 )

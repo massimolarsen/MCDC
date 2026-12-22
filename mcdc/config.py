@@ -12,6 +12,8 @@ from pathlib import Path
 
 from mpi4py import MPI
 
+from mcdc.constant import GPU_STORAGE_TYPE_BY_NAME, GPU_STRATEGY_TYPE_BY_NAME
+
 # ======================================================================================
 # Command-line interface
 # ======================================================================================
@@ -62,14 +64,14 @@ def _build_parser() -> argparse.ArgumentParser:
         "--gpu_state_storage",
         type=str,
         help="GPU state-storage strategy.",
-        choices=["separate", "managed", "united"],
+        choices=GPU_STORAGE_TYPE_BY_NAME,
         default="separate",
     )
     parser.add_argument(
         "--gpu_strategy",
         type=str,
         help="GPU scheduling strategy.",
-        choices=["async", "event"],
+        choices=GPU_STRATEGY_TYPE_BY_NAME,
         default="event",
     )
     parser.add_argument(
@@ -122,22 +124,34 @@ clear_cache = args.clear_cache
 # Flags for GPU platform availability
 # ======================================================================================
 
+# Harmonize builds the GPU program, so MC/DC must target the platform Harmonize
+# selected (newer Harmonize honors HARMONIZE_PLATFORM).
+#
+# Harmonize is optional, and older versions raise at import when no GPU backend is
+# installed. Either way, fall back to MC/DC's own detection. (`harmonize.config`
+# works with every Harmonize layout; `harmonize.python` is deprecated since 0.1.0.)
 try:
-    import numba.hip as hip
+    from harmonize import config as harmonize_config
 
-    ROCM_AVAILABLE = True
-except:
-    ROCM_AVAILABLE = False
-
-if not ROCM_AVAILABLE:
+    ROCM_AVAILABLE = bool(harmonize_config.ROCM_AVAILABLE)
+    CUDA_AVAILABLE = bool(harmonize_config.CUDA_AVAILABLE)
+except Exception:
     try:
-        import numba.cuda as cuda
+        import numba.hip as hip
 
-        CUDA_AVAILABLE = True
+        ROCM_AVAILABLE = True
     except:
+        ROCM_AVAILABLE = False
+
+    if not ROCM_AVAILABLE:
+        try:
+            import numba.cuda as cuda
+
+            CUDA_AVAILABLE = True
+        except:
+            CUDA_AVAILABLE = False
+    else:
         CUDA_AVAILABLE = False
-else:
-    CUDA_AVAILABLE = False
 
 
 # ======================================================================================
@@ -168,26 +182,8 @@ def override_settings(simulation) -> bool:
 
     # GPU names are translated into the integer constants stored at runtime.
     if target == "gpu":
-        from mcdc.constant import (
-            GPU_STORAGE_MANAGED,
-            GPU_STORAGE_SEPARATE,
-            GPU_STORAGE_UNITED,
-            GPU_STRATEGY_ASYNC,
-            GPU_STRATEGY_EVENT,
-        )
-
-        strategy = {
-            "async": GPU_STRATEGY_ASYNC,
-            "event": GPU_STRATEGY_EVENT,
-        }[args.gpu_strategy]
-        storage = {
-            "separate": GPU_STORAGE_SEPARATE,
-            "managed": GPU_STORAGE_MANAGED,
-            "united": GPU_STORAGE_UNITED,
-        }[args.gpu_state_storage]
-
-        set_setting("gpu_strategy", strategy)
-        set_setting("gpu_storage", storage)
+        set_setting("gpu_strategy", GPU_STRATEGY_TYPE_BY_NAME[args.gpu_strategy])
+        set_setting("gpu_storage", GPU_STORAGE_TYPE_BY_NAME[args.gpu_state_storage])
 
     return changed
 

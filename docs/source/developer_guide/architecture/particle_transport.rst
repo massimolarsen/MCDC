@@ -57,8 +57,23 @@ The discrete collision's incoming state includes the preceding condensed changes
 
 ``InteractionData.energy_deposition`` contains weighted deposited energy in eV.
 ``InteractionData.incident_particle`` supplies the tally filters, preserving energy, direction, and particle type even when physics changes or replaces the active particle.
+``InteractionData.cell_ID`` preserves the incident top-cell ID.
 For condensed interactions, the snapshot is taken after movement but before the condensed physics is applied: position and time are at the endpoint, while energy and direction precede the condensed changes.
 Assigning the condensed contribution to this endpoint assumes steps are small relative to the spatial, temporal, and energy scales resolved by the tally.
+
+Cross-Species Production
+------------------------
+
+``physics.produce_cross_species`` checks transport activation, samples product counts and phase space, accounts for outgoing energy, and banks cross-species products.
+Particle-specific reactions supply the available-energy deposition balance and handle same-species products separately.
+The shared function uses ``InteractionData.incident_particle`` for the incident state and the active particle's RNG stream for sampling.
+Products that are not transported leave their energy in the local deposition balance.
+Currently, proton inelastic reactions call this function for prompt, single-spectrum products, retaining the existing nuclear frame transformation and census routing.
+Products whose energy and direction follow from the reaction kinematics rather than from a tabulated spectrum go through ``emit_cross_species`` instead, after the caller checks ``is_transported``; both paths share ``bank_cross_species`` for energy accounting and census routing.
+Photon reactions use it for the Compton recoil electron, the photoelectron and Auger electrons, and the pair-production electron and positron, whose shares are sampled from the Bethe-Heitler distribution.
+Positrons (``PARTICLE_POSITRON``) are transported with the electron reactions and settings, are scored by electron tallies, and annihilate into two back-to-back 511 keV photons where they stop; a positron that leaves the geometry does not annihilate.
+Electron bremsstrahlung uses it for the photon, emitted along the electron direction, whose energy is sampled from the library's photon spectrum (the tabulated mean energy loss for libraries without one).
+Same-species products, such as fluorescence lines and the annihilation photons of a pair whose positron is not transported, are still banked directly by the photon physics.
 
 Tally Triggers and Scoring
 --------------------------
