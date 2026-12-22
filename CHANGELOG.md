@@ -17,6 +17,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/2.0.0/),
 ### Fixed
 
 - Fixed proton data bug, Simulation checks that data exists in MCDC_LIB at compilation time, from [@hansenkyle]
+- Fixed proton multiple-scattering angles, which were too small by beta^2 and a further sqrt(2), from [@massimolarsen]
+- Protons above the data library's maximum energy now stop with an error instead of reading wrong cross sections, from [@massimolarsen]
 
 ### Security
 

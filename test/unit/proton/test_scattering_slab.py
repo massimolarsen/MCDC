@@ -10,6 +10,7 @@ import mcdc
 import mcdc.numba_types as type_
 from mcdc.constant import PARTICLE_PROTON
 from mcdc.transport.physics.proton import condensed_interactions
+from mcdc.transport.physics.util import evaluate_proton_xs_energy_grid
 from mcdc.transport.rng import split_seed
 
 AVOGADRO = 6.022e23
@@ -90,3 +91,14 @@ def test_slab_scattering_angle_matches_pdg(tmp_path, monkeypatch, prepare_simula
         expected = 1.0 - math.exp(-0.5 * k**2)
         error = math.sqrt(expected * (1.0 - expected) / N_PARTICLE)
         assert np.mean(theta < k * sigma) == pytest.approx(expected, abs=4.0 * error)
+
+
+def test_energy_above_the_library_is_an_error():
+    nuclide = np.zeros(1, dtype=type_.nuclide)[0]
+    data = np.array([1.0e6, 100.0e6, 200.0e6])
+    nuclide["proton_xs_energy_grid_offset"] = 0
+    nuclide["proton_xs_energy_grid_length"] = len(data)
+
+    assert evaluate_proton_xs_energy_grid(200.0e6, nuclide, data)[0] == 1
+    with pytest.raises(ValueError, match="Proton energy 200100000 eV is above"):
+        evaluate_proton_xs_energy_grid(200.1e6, nuclide, data)

@@ -1,9 +1,12 @@
 import math
 
+import numba as nb
+
 from numba import njit
 
 ####
 
+import mcdc.config as config
 import mcdc.mcdc_get as mcdc_get
 
 from mcdc.constant import LIGHT_SPEED
@@ -93,16 +96,49 @@ def evaluate_photon_xs_energy_grid(e, element, data):
     return evaluate_xs_energy_grid(e, energy_grid)
 
 
+def proton_energy_error(e, e_max):
+    raise ValueError(
+        f"Proton energy {int(e)} eV is above the proton data library maximum of {int(e_max)} eV"
+    )
+
+
+@nb.extending.overload(proton_energy_error, target="cpu")
+def proton_energy_error_cpu(e, e_max):
+    def impl(e, e_max):
+        raise ValueError(
+            f"Proton energy {int(e)} eV is above the proton data library maximum of {int(e_max)} eV"
+        )
+
+    return impl
+
+
+@nb.extending.overload(proton_energy_error, target="gpu")
+def proton_energy_error_cuda(e, e_max):
+    def impl(e, e_max):
+        pass
+
+    return impl
+
+
+if config.ROCM_AVAILABLE:
+
+    @nb.extending.overload(proton_energy_error, target="hip")
+    def proton_energy_error_rocm(e, e_max):
+        def impl(e, e_max):
+            pass
+
+        return impl
+
+
 @njit
 def evaluate_proton_xs_energy_grid(e, nuclide, data):
     offset = nuclide["proton_xs_energy_grid_offset"]
     length = nuclide["proton_xs_energy_grid_length"]
     energy_grid = data[offset : offset + length]
 
-    idx = find_bin(e, energy_grid)
-    e0 = energy_grid[idx]
-    e1 = energy_grid[idx + 1]
-    return idx, e0, e1
+    if e > energy_grid[-1]:
+        proton_energy_error(e, energy_grid[-1])
+    return evaluate_xs_energy_grid(e, energy_grid)
 
 
 @njit
